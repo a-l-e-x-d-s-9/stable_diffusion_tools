@@ -15,7 +15,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Count how many files of every type exist under given paths (recursive)."
     )
-    p.add_argument("paths", nargs="+", help="One or more files or directories. In Thunar use %F to pass multiple.")
+    p.add_argument("paths", nargs="+", help="One or more files or directories. In Thunar use %%F to pass multiple.")
     p.add_argument("--exclude-hidden", action="store_true", help="Skip hidden files and hidden directories.")
     p.add_argument("--follow-symlinks", action="store_true", help="Follow directory symlinks during the walk.")
     p.add_argument("--no-gui", action="store_true", help="Print to stdout instead of GUI popup.")
