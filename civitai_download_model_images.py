@@ -5,6 +5,8 @@ import concurrent.futures
 import sys
 import json
 import io
+import mimetypes
+import subprocess
 from PIL import Image
 from tqdm import tqdm
 
@@ -74,7 +76,28 @@ def fetch_image_data(model_version_id, api_key):
     return image_data
 
 
-# Download Images with Progress Bar & Error Handling
+def get_media_extension(content):
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            return f".{image.format.lower()}"
+    except OSError:
+        pass
+
+    detected = subprocess.run(
+        ["file", "--brief", "--mime-type", "-"],
+        input=content,
+        capture_output=True,
+        check=True,
+        timeout=TIMEOUT,
+    )
+    mime_type = detected.stdout.decode("ascii").strip()
+    if mime_type == "video/x-matroska":
+        return ".mkv"
+    if mime_type.startswith(("image/", "video/", "audio/")):
+        return mimetypes.guess_extension(mime_type)
+    return None
+
+
 def download_images(image_data, target_folder):
     failed_downloads = []
 
@@ -88,20 +111,19 @@ def download_images(image_data, target_folder):
             temp_image_data = image_response.content
         except requests.RequestException:
             failed_downloads.append(image_id)
-            return
+            return None
 
-        try:
-            image_stream = io.BytesIO(temp_image_data)
-            image = Image.open(image_stream)
-            file_extension = f".{image.format.lower()}"
-        except Exception:
-            file_extension = ".jpeg"
+        file_extension = get_media_extension(temp_image_data)
+        if file_extension is None:
+            failed_downloads.append(image_id)
+            return None
 
-        image_filename = os.path.join(target_folder, f"{image_id}{file_extension}")
+        filename = f"{image_id}{file_extension}"
+        image_filename = os.path.join(target_folder, filename)
         metadata_filename = os.path.join(target_folder, f"{image_id}.metadata")
 
         if os.path.isfile(image_filename) and os.path.isfile(metadata_filename):
-            return
+            return filename
 
         with open(image_filename, "wb") as image_file:
             image_file.write(temp_image_data)
@@ -117,22 +139,26 @@ def download_images(image_data, target_folder):
             with open(prompt_filename, "w") as text_file:
                 text_file.write(prompt_text)
 
+        return filename
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-        list(tqdm(executor.map(download_image, image_data), total=len(image_data), desc="Downloading Images"))
+        filenames = list(tqdm(executor.map(download_image, image_data), total=len(image_data), desc="Downloading Media"))
 
     if failed_downloads:
         failed_log = os.path.join(target_folder, ".failed_downloads.txt")
         with open(failed_log, "w") as log_file:
             for failed_id in failed_downloads:
                 log_file.write(f"{failed_id}\n")
-        print(f"\n⚠️ Failed to download {len(failed_downloads)} images. See '{failed_log}' for details.")
+        print(f"\n⚠️ Failed to download {len(failed_downloads)} media files. See '{failed_log}' for details.")
+
+    return [filename for filename in filenames if filename is not None]
 
 
 # Main Function
 def main():
-    parser = argparse.ArgumentParser(description="Download images from Civitai based on model_version_id.")
-    parser.add_argument("--model_version_id", type=str, required=True, help="The model_version_id to fetch images for.")
-    parser.add_argument("--target_path", type=str, required=True, help="The target folder to download images.")
+    parser = argparse.ArgumentParser(description="Download media from Civitai based on model_version_id.")
+    parser.add_argument("--model_version_id", type=str, required=True, help="The model_version_id to fetch media for.")
+    parser.add_argument("--target_path", type=str, required=True, help="The target folder to download media.")
     parser.add_argument("--api_key_json", type=str, required=True, help="Path to the JSON file containing the API key.")
 
     args = parser.parse_args()
@@ -142,18 +168,11 @@ def main():
 
     try:
         image_data = fetch_image_data(args.model_version_id, api_key)
+        filenames = download_images(image_data, args.target_path)
 
         files_list_filename = os.path.join(args.target_path, f"{args.model_version_id}_filelist.txt")
         with open(files_list_filename, "w") as files_list_file:
-            for item in image_data:
-                image_id = item["id"]
-                image_url = item["url"]
-                file_extension = os.path.splitext(image_url)[1].lower()
-                if file_extension not in [".jpeg", ".jpg", ".png", ".webp"]:
-                    file_extension = ".jpeg"
-                files_list_file.write(f"{image_id}{file_extension}\n")
-
-        download_images(image_data, args.target_path)
+            files_list_file.writelines(f"{filename}\n" for filename in filenames)
 
     except Exception as e:
         sys.exit(str(e))
