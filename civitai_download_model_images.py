@@ -44,7 +44,7 @@ def ensure_directory_exists(directory):
 
 
 # Fetch Image Data from Civitai API
-def fetch_image_data(model_version_id, api_key):
+def fetch_image_data(model_version_id, api_key, username=None):
     endpoint = "https://civitai.com/api/v1/images"
     limit = 100
     cursor = None
@@ -59,6 +59,8 @@ def fetch_image_data(model_version_id, api_key):
             "cursor": cursor,
             "nsfw": "X"
         }
+        if username:
+            params["username"] = username
 
         try:
             response = requests.get(endpoint, params=params, headers=headers, timeout=TIMEOUT)
@@ -161,13 +163,21 @@ def main():
     parser.add_argument("--target_path", type=str, required=True, help="The target folder to download media.")
     parser.add_argument("--api_key_json", type=str, required=True, help="Path to the JSON file containing the API key.")
 
+    parser.add_argument(
+        "--username",
+        action="append",
+        help="Civitai uploader username. Repeat for multiple users.",
+    )
+
     args = parser.parse_args()
     api_key = load_api_key(args.api_key_json)
 
     ensure_directory_exists(args.target_path)
 
     try:
-        image_data = fetch_image_data(args.model_version_id, api_key)
+        image_data = []
+        for username in dict.fromkeys(args.username or [None]):
+            image_data.extend(fetch_image_data(args.model_version_id, api_key, username))
         filenames = download_images(image_data, args.target_path)
 
         files_list_filename = os.path.join(args.target_path, f"{args.model_version_id}_filelist.txt")
