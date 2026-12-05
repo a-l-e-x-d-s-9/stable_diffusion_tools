@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Grok Prompt Manager Panel
 // @namespace    alexds9.scripts
-// @version      1.5.7
+// @version      1.5.8
 // @description  Draggable prompt panel with persistent seconds, titled prompt history, wildcard replacement, optional prompt override for REST/WebSocket image/video generation, and backup/restore.
 // @match        https://grok.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=grok.com
@@ -327,6 +327,18 @@
       if (m[0].length === 0) re.lastIndex++;
     }
     return names;
+  }
+
+  function stripPromptComments(text) {
+    // Match URLs first to preserve slashes in their paths.
+    const tokens = /(\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+)|(?<![ \t])[ \t]*\/\/[^\r\n\u2028\u2029]*|(\/\*[\s\S]*?(?:\*\/|$))/gi;
+    return text.replace(tokens, (match, url, block, offset) => {
+      if (url) return url;
+      if (block && /\S/.test(text.charAt(offset - 1)) && /\S/.test(text.charAt(offset + match.length))) {
+        return " ";
+      }
+      return "";
+    });
   }
 
   function rollWildcardPrompt(prompt, options) {
@@ -824,12 +836,14 @@
     promptOverrideRow.appendChild(el("span", { textContent: "Override site prompt on generation (images + videos)" }));
 
     const promptOverrideHint = css(el("div", { textContent: "Use this with a dummy prompt in Grok UI when your panel prompt or wildcard should replace the whole request." }), "margin: -2px 0 6px 22px; font-size: 11px; color: #888; line-height: 1.25;");
+    const promptCommentsHint = css(el("div", { textContent: "Prompt override removes // line comments and /* ... */ block comments before sending." }), "margin-bottom: 6px; font-size: 11px; color: #888; line-height: 1.25;");
 
     promptStack.appendChild(highlighter);
     promptStack.appendChild(promptArea);
 
     promptG.g.appendChild(promptOverrideRow);
     promptG.g.appendChild(promptOverrideHint);
+    promptG.g.appendChild(promptCommentsHint);
     promptG.g.appendChild(promptStack);
     leftCol.appendChild(promptG.g);
 
@@ -1410,7 +1424,7 @@
 
     function resolvePromptOverrideText() {
         const rawPrompt = document.getElementById("exp-prompt")?.value ?? "";
-        let promptForRequest = String(rawPrompt || "");
+        let promptForRequest = stripPromptComments(rawPrompt);
         const wildcardsEnabled = lsGet(K_WILDCARDS_ENABLED, "1") !== "0";
 
         if (wildcardsEnabled && /__([A-Za-z0-9_. -]+?)__/.test(promptForRequest)) {
@@ -1419,7 +1433,7 @@
                 log("Prompt override cancelled because missing/empty wildcard was not accepted.");
                 return { ok: false, text: "" };
             }
-            promptForRequest = rolled.text;
+            promptForRequest = stripPromptComments(rolled.text);
             if (rolled.used && rolled.used.length) {
                 log("Applied wildcards: " + rolled.used.map((x) => "__" + x.name + "__=" + x.choice).join(" | "));
             }
