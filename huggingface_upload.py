@@ -283,6 +283,9 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             token_file = d.get("token_file", top_token_file)
             token_env = d.get("token_env", top_token_env)
             create_pr = bool(d.get("create_pr", False))
+            create_private_repo = d.get("create_private_repo", False)
+            if not isinstance(create_private_repo, bool):
+                raise ConfigError("destination.create_private_repo must be a boolean")
             exists_policy = d.get("exists", default_exists)  # skip|overwrite|fail
             if exists_policy not in ("skip", "overwrite", "fail"):
                 raise ConfigError("exists must be one of skip|overwrite|fail")
@@ -341,6 +344,7 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 "token_file": token_file,
                 "token_env": token_env,
                 "create_pr": create_pr,
+                "create_private_repo": create_private_repo,
                 "exists": exists_policy,
                 "commit_message": commit_message,
                 "path_in_repository": dest_path_in_repo,
@@ -433,6 +437,15 @@ class HFClient:
     def __init__(self, token: str):
         self.api = HfApi()
         self.token = token
+
+    def ensure_private_repo(self, repo_id: str, repo_type: str) -> None:
+        logging.info("Ensuring private repository exists: %s", repo_id)
+        self.api.create_repo(repo_id=repo_id, repo_type=repo_type, token=self.token,
+                             private=True, exist_ok=True)
+        # The Hub ignores the requested visibility if the repository already exists.
+        info = self.api.repo_info(repo_id=repo_id, repo_type=repo_type, token=self.token)
+        if info.private is not True:
+            raise ConfigError(f"Destination repository must be private: {repo_id}")
 
 def list_repo_paths(client: HFClient, repo_id: str, repo_type: str) -> Set[str]:
     try:
@@ -575,6 +588,12 @@ def plan_operations(cfg: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str
     dry_run = cfg["dry_run"]
     use_checksum = cfg["use_checksum"]
     copy_duplicates = cfg["copy_duplicates"]
+    private_repos = {
+        (dest["repository"], dest["repo_type"])
+        for src in cfg["sources"]
+        for dest in src["destinations"]
+        if dest.get("create_private_repo", False)
+    }
 
     plans: List[Dict[str, Any]] = []
     delete_tracker: Dict[str, Dict[str, int]] = defaultdict(lambda: {"planned": 0, "succeeded": 0})
@@ -728,6 +747,8 @@ def plan_operations(cfg: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str
                 dest_cache_key_map[key] = plan_idx
                 if not dry_run:
                     client = HFClient(token)
+                    if (repo_id, repo_type) in private_repos:
+                        client.ensure_private_repo(repo_id, repo_type)
                     dest_clients[plan_idx] = client
                     dest_state_files[plan_idx] = list_repo_paths(client, repo_id, repo_type)
                 else:
@@ -1272,7 +1293,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     # Planning
-    plans, aux = plan_operations(cfg)
+    try:
+        plans, aux = plan_operations(cfg)
+    except ConfigError as e:
+        logging.error(f"Config error: {e}")
+        return 2
     totals = aux["totals"]
     delete_tracker = aux["delete_tracker"]
     cfg["__delete_tracker__"] = delete_tracker
