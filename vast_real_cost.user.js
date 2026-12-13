@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vast.ai Real Cost (1h / 2h / 4h / 8h + Bandwidth)
 // @namespace    https://cloud.vast.ai/
-// @version      1.12.0
+// @version      1.12.3
 // @description  Show rental and transfer totals on Create and Instances, hide machines from Create, and highlight and refresh marketplace offers.
 // @match        https://cloud.vast.ai/create/*
 // @match        https://cloud.vast.ai/create
@@ -77,7 +77,9 @@
   const INSTANCES_API = /\/api\/v[01]\/instances(?:\/+\d+)?\/?(?:[?#]|$)/;
   const HOURS = [1, 2, 4, 8];
   const INSTANCE_DETAILS = '[data-testid="instance-card-view-description"]';
-  const OWN_UI = '.vrc-costs, .vrc-hide-machine, .vrc-hidden-toggle, .vrc-refresh-controls, .vrc-instance-extras, #vrc-dialog, #vrc-style';
+  const SEARCH_CONTROLS = '.vrc-search-controls';
+  const OWN_UI = `.vrc-costs, .vrc-hide-machine, ${SEARCH_CONTROLS}, .vrc-instance-extras, #vrc-dialog, #vrc-style`;
+  const CARD_WIDTH = 1075;
   const money = (n) => '$' + n.toFixed(3);
   let scheduled = false;
   let dialog;
@@ -89,10 +91,16 @@
     if (!json || !Array.isArray(json.offers)) return;
     for (const offer of json.offers) {
       const id = Number(offer.id);
+      if (!Number.isFinite(id)) continue;
+      const details = offers.get(id) ?? {};
+      const gpuName = typeof offer.gpu_name === 'string' && offer.gpu_name.trim();
+      if (gpuName) details.gpuName = gpuName;
       const down = Number(offer.inet_down_cost);
       const up = Number(offer.inet_up_cost);
-      if (!Number.isFinite(id) || !Number.isFinite(down) || !Number.isFinite(up) || down < 0 || up < 0) continue;
-      offers.set(id, { down, up });
+      if (Number.isFinite(down) && Number.isFinite(up) && down >= 0 && up >= 0) {
+        Object.assign(details, { down, up });
+      }
+      offers.set(id, details);
     }
     scheduleRender();
   }
@@ -180,11 +188,12 @@
       border-radius:4px; font:11px Arial,sans-serif; line-height:16px;
       padding:2px 6px; box-sizing:border-box;
     }
-    .vrc-hidden-toggle { flex-shrink:0; margin-left:8px; white-space:nowrap; }
-    .sort-info.vrc-menu { flex-wrap:nowrap; height:auto; }
-    .vrc-refresh-controls { display:inline-flex; align-items:center; gap:6px;
-      flex-shrink:0; margin-left:8px; white-space:nowrap; font:11px Arial,sans-serif; }
-    .vrc-refresh-controls label { display:inline-flex; align-items:center; gap:4px; margin:0; }
+    .vrc-search-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    .sort-info:has(> .vrc-search-controls) { flex-wrap:wrap; height:auto; }
+    .sort-info > .vrc-search-controls { flex-basis:100%; margin-top:6px; }
+    .vrc-hidden-toggle { white-space:nowrap; }
+    .vrc-refresh-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font:11px Arial,sans-serif; }
+    .vrc-refresh-controls label { display:inline-flex; align-items:center; gap:4px; margin:0; white-space:nowrap; }
     .vrc-refresh-controls input[type="number"] { width:54px; padding:2px 4px;
       background:transparent; color:inherit; border:1px solid #718096; border-radius:4px; font:inherit; }
     .vrc-refresh-controls input[type="checkbox"] { margin:0; }
@@ -207,11 +216,16 @@
       font-variant-numeric:tabular-nums;
     }
     .vrc-instance-costs > span { white-space:nowrap; }
-    /* Keep the whole row compact, including on wide screens. Width comes from
-       CSS rather than measurements of elements we have already moved. */
-    /* The supplied layout needs 1075px for details, hourly price, totals and
-       Rent. The previous 1140px left about 65px unused before the price. */
-    .vrc-create-page .results-table { width:1075px !important; min-width:1075px !important; max-width:1075px !important; }
+    /* Search V2 caps the page at 1200px and gives the results a fixed 812px basis. */
+    .vrc-create-page [data-testid="search-page-content"]:has([data-testid="results-column"]) {
+      max-width:none !important;
+    }
+    .vrc-create-page [data-testid="search-page-content"] > :has(> [data-testid="results-column"]) {
+      min-width:0 !important;
+    }
+    .vrc-create-page [data-testid="results-column"] { flex:1 1 ${CARD_WIDTH}px !important; }
+    .vrc-create-page [data-testid="results-scroll-area"] { container:vrc-results / inline-size; }
+    .vrc-create-page .results-table { width:${CARD_WIDTH}px !important; min-width:${CARD_WIDTH}px !important; }
     .results-table [data-aid="RowElement"],
     .results-table [data-aid="RowElement"] .rentable-card,
     .results-table [data-aid="RowElement"] .machine-row {
@@ -220,6 +234,21 @@
     /* Reset-and-measure must be immediate; a site transition would return an
        intermediate position and make the next render move the element again. */
     .results-table [data-aid="RowElement"] .vrc-positioned { transition:none !important; }
+    /* The next hardware column starts 186px to the right of the GPU heading. */
+    .results-table .fixed-layout > [data-vrc-gpu-label] { font-size:0 !important; line-height:0; }
+    .results-table .fixed-layout > [data-vrc-gpu-label]::before {
+      content:attr(data-vrc-gpu-label);
+      display:-webkit-box;
+      -webkit-box-orient:vertical;
+      -webkit-line-clamp:2;
+      width:max-content;
+      max-width:176px;
+      overflow:hidden;
+      overflow-wrap:anywhere;
+      white-space:normal;
+      font-size:16px;
+      line-height:16px;
+    }
     /* Do not restyle Vast's original price or Rent button. Insert only a
        transparent, borderless cost column into the existing card. */
     .results-table [data-aid="RowElement"] .vrc-costs {
@@ -280,6 +309,18 @@
       font-weight:400;
     }
 
+    /* Put totals below the hardware details and pin them to the visible left edge. */
+    @container vrc-results (width < ${CARD_WIDTH}px) {
+      .results-table [data-aid="RowElement"] .vrc-costs {
+        position:sticky;
+        left:12px !important;
+        top:auto !important;
+        height:auto;
+        margin-left:12px;
+        padding:4px 0 8px;
+      }
+    }
+
   `;
 
   function findPriceContainer(card) {
@@ -330,13 +371,30 @@
     scheduleRender();
   }
 
+  function findSearchHeader() {
+    return document.querySelector('[data-testid="results-column"] > [data-testid="results-header"]') ??
+      document.querySelector('[data-aid="SearchPageGpuButtons"]')?.closest('.sort-info');
+  }
+
+  function updateSearchControls() {
+    const header = findSearchHeader();
+    if (!header) return;
+    let toolbar = header.querySelector(`:scope > ${SEARCH_CONTROLS}`);
+    if (!toolbar) {
+      toolbar = document.createElement('div');
+      toolbar.className = 'vrc-search-controls';
+      header.append(toolbar);
+    }
+    updateHiddenToggle(toolbar);
+    updateRefreshControls(toolbar);
+  }
+
   function resetRefreshTimer() {
     clearTimeout(refreshTimer);
     if (!isCreatePage() || !refreshSettings.enabled) return;
     refreshTimer = setTimeout(() => {
       // Background tabs and offline periods should not generate requests.
-      if (document.visibilityState === 'hidden' || navigator.onLine === false ||
-          !document.querySelector('[data-aid="SearchPageGpuButtons"]')) {
+      if (document.visibilityState === 'hidden' || navigator.onLine === false || !findSearchHeader()) {
         resetRefreshTimer();
         return;
       }
@@ -378,11 +436,8 @@
     }
   }
 
-  function updateRefreshControls() {
-    const menu = document.querySelector('[data-aid="SearchPageGpuButtons"]')?.closest('.sort-info');
-    if (!menu) return;
-    menu.classList.add('vrc-menu');
-    let controls = menu.querySelector('.vrc-refresh-controls');
+  function updateRefreshControls(toolbar) {
+    let controls = toolbar.querySelector('.vrc-refresh-controls');
     if (!controls) {
       controls = document.createElement('div');
       controls.className = 'vrc-refresh-controls';
@@ -408,10 +463,8 @@
         e.stopPropagation();
         scheduleRender();
       });
-      menu.append(controls);
+      toolbar.append(controls);
     }
-    const hiddenToggle = menu.querySelector('.vrc-hidden-toggle');
-    if (hiddenToggle && hiddenToggle.nextElementSibling !== controls) hiddenToggle.after(controls);
     controls.querySelector('.vrc-refresh-enabled').checked = refreshSettings.enabled;
     const seconds = controls.querySelector('.vrc-refresh-seconds');
     if (document.activeElement !== seconds) seconds.value = refreshSettings.seconds;
@@ -433,10 +486,8 @@
     scheduleRender();
   }
 
-  function updateHiddenToggle() {
-    const menu = document.querySelector('[data-aid="SearchPageGpuButtons"]')?.closest('.sort-info');
-    if (!menu) return;
-    let toggle = menu.querySelector('.vrc-hidden-toggle');
+  function updateHiddenToggle(toolbar) {
+    let toggle = toolbar.querySelector('.vrc-hidden-toggle');
     if (!toggle) {
       toggle = document.createElement('button');
       toggle.type = 'button';
@@ -446,7 +497,7 @@
         showHidden = !showHidden;
         scheduleRender();
       });
-      menu.append(toggle);
+      toolbar.prepend(toggle);
     }
     const label = `${showHidden ? 'Hide' : 'Show'} hidden (${hiddenMachines.size})`;
     if (toggle.textContent !== label) toggle.textContent = label;
@@ -571,7 +622,7 @@
     }
     const offer = offers.get(id);
     let markup;
-    if (!offer) {
+    if (offer?.down === undefined) {
       markup = '<span class="vrc-note">Bandwidth: loading…</span>';
       output.classList.add('vrc-pending');
       output.removeAttribute('data-vrc-rank-2');
@@ -589,8 +640,7 @@
     }
     if (output.innerHTML !== markup) output.innerHTML = markup;
 
-    // Five rows fit within Vast's original card height; only positions change.
-    // Never set widths from measured positions: that caused the old growth loop.
+    // Measure positions after CSS sets the card width to avoid a resize loop.
     const rent = card.querySelector('[data-aid="RowElement-ask"]');
     const details = card.querySelector('.fixed-layout');
     if (getComputedStyle(panel).position === 'static') panel.style.position = 'relative';
@@ -607,7 +657,7 @@
     const rentRect = rent.getBoundingClientRect();
     const priceRect = priceBox.getBoundingClientRect();
 
-    // Anchor the price group to the compact card's right edge. Its placement
+    // Anchor the price group to the card's right edge. Its placement
     // never depends on the translated details or on the totals' text content.
     const rentLeft = panelRect.right - rentRect.width - 12;
 
@@ -615,10 +665,21 @@
     const costHeight = 92;
     output.style.top = `${Math.max(3, Math.round((panelRect.height - costHeight) / 2))}px`;
 
-    // Locate the GPU heading, not just the outer fixed-layout bounding box.
-    // Moving it near the logo also brings the m:... machine index ABOVE it.
-    const gpuLabel = Array.from(details.querySelectorAll(':scope > .abspos'))
-      .find(n => /\b\d+x\s+(?:RTX|GTX|L4|A100|H100|H200|B200|V100|A40|L40)/i.test(n.textContent || ''));
+    // Vast shortens some names in the rendered text. Keep its heading and hover tooltip intact.
+    let gpuLabel;
+    for (const node of details.querySelectorAll(':scope > .abspos')) {
+      const text = Array.from(node.childNodes).filter(n => n.nodeType === Node.TEXT_NODE)
+        .map(n => n.textContent).join('').trim();
+      const prefix = text.match(/^(?:\d+|\?)x\s+/)?.[0];
+      if (!prefix) continue;
+      gpuLabel = node;
+      if (offer?.gpuName && /(?:\.{3}|…)$/u.test(text)) {
+        node.dataset.vrcGpuLabel = prefix + offer.gpuName;
+      } else {
+        node.removeAttribute('data-vrc-gpu-label');
+      }
+      break;
+    }
     const nativeGpuLeft = (gpuLabel || details).getBoundingClientRect().left;
     const nativeDetailRight = Math.max(...Array.from(details.children)
       .filter(n => n.getClientRects().length)
@@ -684,8 +745,7 @@
       }
       return;
     }
-    updateHiddenToggle();
-    updateRefreshControls();
+    updateSearchControls();
     const candidates = [];
     document.querySelectorAll('.results-table [data-aid="RowElement"]')
       .forEach(card => updateCard(card, candidates, updateMachineControl(card)));
@@ -764,7 +824,7 @@
         if (target?.closest(OWN_UI)) return false;
         if (m.type === 'characterData') return true;
         if ([...m.removedNodes].some(n => n.nodeType === Node.ELEMENT_NODE &&
-          n.matches('.vrc-hide-machine, .vrc-hidden-toggle, .vrc-refresh-controls, .vrc-instance-extras'))) return true;
+          n.matches(`.vrc-hide-machine, ${SEARCH_CONTROLS}, .vrc-instance-extras`))) return true;
         return [...m.addedNodes, ...m.removedNodes].some(n =>
           n.nodeType === Node.TEXT_NODE || (n.nodeType === Node.ELEMENT_NODE &&
           !n.matches(OWN_UI)));

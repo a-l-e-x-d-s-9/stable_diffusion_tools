@@ -63,13 +63,15 @@ const server = http.createServer((req, res) => {
     for (const mode of ['gm', 'fallback', 'gm-throws', 'gm-volatile', 'local-blocked']) {
       const { browserContextId } = await cdp('Target.createBrowserContext');
       const origin = `http://127.0.0.1:${server.address().port}`;
+      const createUrl = `${origin}/create/?${mode}${mode === 'fallback' ? '&legacy-layout' : ''}`;
       const { targetId } = await cdp('Target.createTarget', {
-        url:`${origin}/create/?${mode}`, browserContextId,
+        url:createUrl, browserContextId,
       });
       const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten:true });
-      await cdp('Emulation.setDeviceMetricsOverride', {
-        width:1280, height:900, deviceScaleFactor:1, mobile:false,
+      const setWidth = width => cdp('Emulation.setDeviceMetricsOverride', {
+        width, height:900, deviceScaleFactor:1, mobile:false,
       }, sessionId);
+      await setWidth(1680);
       const evaluate = async (expression, session = sessionId) => {
         const result = await cdp('Runtime.evaluate', {
           expression, returnByValue:true, awaitPromise:true,
@@ -94,6 +96,50 @@ const server = http.createServer((req, res) => {
         window.geometry = () => [...rows()[0].querySelectorAll('.fixed-layout, .fixed-layout > *, .button-hover > *, .vrc-costs')].map(node => {
           const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
         });`);
+      if (mode === 'gm') {
+        const toolbar = '[data-testid="results-header"] > .vrc-search-controls';
+        assert.equal(await evaluate(`document.querySelector('[data-aid="SearchPageGpuButtons"]') === null &&
+          document.querySelector('${toolbar} .vrc-hidden-toggle')?.textContent === 'Show hidden (0)' &&
+          document.querySelector('${toolbar} .vrc-refresh-now')?.getBoundingClientRect().height > 0`), true,
+          'The new GPU-dropdown layout must show both controls in its results header');
+        await evaluate(`window.resultsPane = document.querySelector('[data-testid="results-scroll-area"]');
+          window.costsVisible = () => {
+            const { left } = resultsPane.getBoundingClientRect();
+            const right = Math.min(innerWidth, left + resultsPane.clientWidth);
+            return [...rows()[0].querySelectorAll('.vrc-value')].every(value => {
+              const rect = value.getBoundingClientRect();
+              return rect.left >= Math.max(0, left) && rect.right <= right;
+            });
+          };`);
+        await until(`resultsPane.clientWidth > 1075 && resultsPane.scrollWidth === resultsPane.clientWidth && costsVisible()`);
+        assert.equal(await evaluate(`document.querySelector('.results-table').offsetWidth`), 1075,
+          'Extra pane width must not stretch the server cards');
+        assert.equal(await evaluate(`(() => {
+          const row = rows()[0];
+          const detailRight = Math.max(...[...row.querySelectorAll('.fixed-layout > *')]
+            .map(node => node.getBoundingClientRect().right));
+          const priceLeft = row.querySelector('.button-hover > .abspos').getBoundingClientRect().left;
+          return priceLeft - detailRight >= 11 && priceLeft - detailRight <= 28;
+        })()`), true, 'The prices should sit next to the hardware details with a small gap');
+        assert.deepEqual(await evaluate(`(() => {
+          const heading = rows()[0].querySelector('.gpu-heading');
+          const label = getComputedStyle(heading, '::before');
+          const pcie = rows()[0].querySelector('.pcie');
+          return [label.content, label.height, heading.getBoundingClientRect().right < pcie.getBoundingClientRect().left,
+            getComputedStyle(rows()[1].querySelector('.gpu-heading')).fontSize];
+        })()`), ['"1x RTX PRO 6000 Blackwell Max-Q"', '32px', true, '24px'],
+          'Recover the full GPU name in two lines without overlapping PCIe or shrinking shorter names');
+        await setWidth(1240);
+        await until(`resultsPane.scrollWidth > resultsPane.clientWidth && costsVisible() &&
+          getComputedStyle(rows()[0].querySelector('.vrc-costs')).position === 'sticky'`);
+        await evaluate(`resultsPane.scrollLeft = resultsPane.scrollWidth`);
+        assert.equal(await evaluate(`resultsPane.scrollLeft > 0 && costsVisible()`), true,
+          'Totals must stay visible while horizontally scrolling the hardware details');
+        await setWidth(1680);
+        await until(`resultsPane.scrollLeft === 0 && resultsPane.scrollWidth === resultsPane.clientWidth &&
+          costsVisible() && getComputedStyle(rows()[0].querySelector('.vrc-costs')).position === 'absolute'`);
+        console.log('PASS Create layout: compact cards, full GPU names, and visible totals at wide and narrow sizes');
+      }
       const originalGeometry = await evaluate('geometry()');
       assert.deepEqual(await evaluate('ranks(2)'), ['1', '2', '3', null, null]);
       // Hiding a machine hides both its offers and promotes the next prices.
@@ -133,10 +179,16 @@ const server = http.createServer((req, res) => {
       // Restore the hidden state used by the remaining persistence checks.
       await evaluate(`rows()[0].querySelector('.vrc-hide-machine').click()`);
       await until(`rows()[0].querySelector('.vrc-hide-machine').textContent === 'Unhide'`);
-      // Replacement cards retain hidden state; replacing the menu repairs its toggle.
-      await evaluate(`draw(); document.querySelector('.sort-info').innerHTML = '<div data-aid="SearchPageGpuButtons">#GPUs: Any</div>'`);
+      // Replacement cards retain hidden state and a remounted header restores both controls.
+      await evaluate(`draw();
+        const toolbar = document.querySelector('.vrc-search-controls');
+        const header = toolbar.parentElement;
+        const replacement = header.cloneNode(true);
+        replacement.querySelector('.vrc-search-controls').remove();
+        header.replaceWith(replacement);`);
       await ready();
-      await until(`document.querySelector('.vrc-hidden-toggle')?.textContent === 'Hide hidden (1)'`);
+      await until(`document.querySelector('.vrc-hidden-toggle')?.textContent === 'Hide hidden (1)' &&
+        document.querySelectorAll('.vrc-refresh-now').length === 1`);
       assert.deepEqual(await evaluate('ranks(2)'), [null, null, '1', '2', '3']);
       // Reused DOM rows must bind the hide control to their current machine ID.
       await evaluate(`rows()[0].querySelector('[data-testid="machine-id"] span').textContent = ' m:300001 '`);
@@ -168,7 +220,7 @@ const server = http.createServer((req, res) => {
         setTimeout(() => { observer.disconnect(); resolve(changes); }, 150);
       })`), 0);
       // Unhiding must also survive a later visit, without reviving old saved IDs.
-      await cdp('Page.navigate', {url:`${origin}/create/?${mode}&revisit`}, sessionId);
+      await cdp('Page.navigate', {url:`${createUrl}&revisit`}, sessionId);
       await until(`document.querySelector('.vrc-hidden-toggle')?.textContent === 'Show hidden (1)'`);
       await until(`document.querySelectorAll('.vrc-hide-machine').length === 5`);
       assert.equal(await evaluate(`document.querySelectorAll('.vrc-machine-collapsed').length`), 0);

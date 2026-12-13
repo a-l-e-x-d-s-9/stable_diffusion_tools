@@ -2,9 +2,18 @@
 <meta charset="utf-8">
 <style>
   body { background:#19232e; color:#eee; font:13px Arial,sans-serif; }
+  .search-viewport { overflow:auto; }
+  [data-testid="search-page-content"] { max-width:1248px; margin:auto; padding:0 24px; box-sizing:border-box; }
+  .search-columns { display:flex; gap:16px; padding:16px; min-width:fit-content; }
+  [data-testid="filters-column"] { flex:1 1 auto; min-width:338px; max-width:400px; }
+  [data-testid="results-column"] { display:flex; flex-direction:column; flex:0 0 812px; min-width:0; }
+  [data-testid="results-header"] { display:flex; flex-direction:column; gap:20px; padding-bottom:12px; }
+  [data-testid="results-scroll-area"] { overflow:auto; max-height:360px; scrollbar-gutter:stable; }
+  [data-aid="RowElement"] { border:1px solid #384754; margin-bottom:10px; }
   .sort-info { display:flex; align-items:center; height:32px; }
   .results-table { width:1140px; }
   .rentable-card, .machine-row { position:relative; height:100px; }
+  .machine-row { display:flex; }
   .leftcolumn { position:absolute; width:44px; }
   .fixed-layout { position:absolute; left:225px; width:620px; height:92px; }
   .abspos, [data-testid="machine-id"], [data-testid="host-id"] { position:absolute; }
@@ -12,13 +21,27 @@
   [data-testid="host-id"] { top:0; left:176px; font-size:11px; }
   .button-hover { position:relative; }
   /* A taller native Rent button reproduces the reported bottom overlap. */
-  .rent-button { position:absolute; left:910px; height:40px; }
+  .rent-button { position:absolute; left:756px; height:40px; }
 </style>
-<div class="sort-info vast full row align-children">
-  <div data-aid="SearchPageGpuButtons"><strong>#GPUs:</strong><button>Any</button><button>1X</button></div>
-  <div data-aid="SearchPage-sort">Price (inc.)</div>
+<div class="search-viewport">
+  <div data-testid="search-page-content">
+    <div class="search-columns">
+      <div data-testid="filters-column">Filters</div>
+      <div data-testid="results-column">
+        <div data-testid="results-header">
+          <div class="sort-info vast full row align-children">
+            <div data-aid="SearchPage-rentalType">On-Demand</div>
+            <div data-aid="SearchPage-gpuType">26 GPUs</div>
+            <div data-aid="SearchPageGpuDropdown">1 GPU</div>
+            <div data-aid="SearchPage-geo">All regions</div>
+            <div data-aid="SearchPage-sort">Price (inc.)</div>
+          </div>
+        </div>
+        <div data-testid="results-scroll-area"><div style="width:100%"><div class="results-table"></div></div></div>
+      </div>
+    </div>
+  </div>
 </div>
-<div class="results-table"></div>
 <div class="instance-list"></div>
 <script>
   // Control the userscript timer without waiting 15 seconds per assertion.
@@ -68,9 +91,10 @@
         <div class="leftcolumn"><div class="abspos" data-aid="instance_id" style="top:88px;left:0;width:44px;font-size:6px">Type #${offer}</div></div>
         <div class="fixed-layout">
           <div class="abspos" style="top:0;left:90px;font-size:11px">Illinois, US</div>
-          <div class="abspos" style="top:16px;left:-10px;font-size:24px">1x RTX 3090</div>
+          <div class="abspos gpu-heading" style="top:16px;left:-10px;font-size:24px">${offer === 45610815 ? '1x RTX PRO 6...' : '1x RTX 3090'}</div>
           <div data-testid="machine-id"><div><span> m:${machine} </span></div><div></div></div>
           <div data-testid="host-id"><div><span>host:64907</span></div></div>
+          <div class="abspos pcie" style="top:30px;left:176px;width:50px;font-size:9px">PCIE 4.0,16x</div>
           <div class="abspos" style="top:50px;left:96px;width:80px;font-size:11.5px">24 GB VRAM</div>
           <div class="abspos" style="top:50px;left:176px;width:110px;font-size:13px">AMD Ryzen Threadripper</div>
           <div class="abspos" style="top:50px;left:320px;width:110px;font-size:13px">KINGSTON SNV2S1000G</div>
@@ -132,15 +156,22 @@
   const nativeFetch = window.fetch;
   window.fetch = async (...args) => args[0] === '/api/v0/bundles/' ? ({
     ok:true, clone() { return this; }, json:async () => ({
-      offers:[45610815,45610816,45610817,45610818,45610819].map(id => ({id,inet_down_cost:0.007813,inet_up_cost:0.007813})),
+      offers:[45610815,45610816,45610817,45610818,45610819].map(id => ({
+        id, gpu_name:id === 45610815 ? 'RTX PRO 6000 Blackwell Max-Q' : 'RTX 3090',
+        inet_down_cost:0.007813, inet_up_cost:0.007813,
+      })),
     }),
   }) : nativeFetch(...args);
   if (location.pathname === '/instances/') {
-    document.querySelector('.sort-info').remove();
-    document.querySelector('.results-table').remove();
+    document.querySelector('.search-viewport').remove();
     drawInstances();
   } else {
     document.querySelector('.instance-list').remove();
+    if (location.search.includes('legacy-layout')) {
+      document.querySelector('[data-testid="results-header"]').removeAttribute('data-testid');
+      const gpuFilter = document.querySelector('[data-aid="SearchPageGpuDropdown"]');
+      gpuFilter.dataset.aid = 'SearchPageGpuButtons';
+    }
     draw();
   }
 </script>
