@@ -4,15 +4,31 @@
   .counter-group { display: flex; align-items: center; gap: 4px; }
 </style>
 <button aria-label="Account menu"></button>
+<main><img src="/gallery-image.svg" alt="Gallery image"><a href="/models/42">Model page</a></main>
 <script>
   window.balances = { yellow: 570026, green: 400487, blue: 388175 };
   window.buzzRequests = 0;
+  window.historyRequests = [];
+  window.historyResponse = async () => Response.json({
+    result: { data: { json: { transactions: [] } } },
+  });
+  window.pageErrors = [];
+  window.addEventListener('error', (event) => pageErrors.push(event.message));
+  window.addEventListener('unhandledrejection', (event) => pageErrors.push(String(event.reason)));
+  if (location.search.includes('keep-visible')) {
+    // Let several headless tabs render as if they were in separate windows.
+    Object.defineProperty(document, 'hidden', { value: false });
+    window.requestAnimationFrame = (callback) => setTimeout(() => callback(performance.now()), 16);
+  }
   window.apiFormat = 'superjson';
+  window.balanceResponse = null;
   window.holdNextBuzzRequest = false;
-  window.fetch = async (url) => {
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (url, options) => {
     let data;
     if (String(url).includes('buzz.getBuzzAccount')) {
       buzzRequests++;
+      if (balanceResponse) return balanceResponse();
       data = apiFormat === 'devalue'
         ? JSON.stringify([{ yellow: 1, green: 2, blue: 3 }, balances.yellow, balances.green, balances.blue])
         : apiFormat === 'plain' ? { ...balances } : { json: { ...balances } };
@@ -20,8 +36,12 @@
         holdNextBuzzRequest = false;
         await new Promise(resolve => { window.releaseBuzzRequest = resolve; });
       }
+    } else if (String(url).includes('buzz.getUserTransactions')) {
+      const input = JSON.parse(new URL(url, location.href).searchParams.get('input')).json;
+      historyRequests.push(input);
+      return historyResponse(input, options);
     } else {
-      data = { json: { transactions: [] } };
+      return nativeFetch(url, options);
     }
     return { ok: true, json: async () => ({ result: { data } }) };
   };

@@ -1,13 +1,16 @@
 // ==UserScript==
 // @name         Civitai - Show Yellow + Green Buzz and Sales
 // @namespace    https://civitai.com/
-// @version      1.7.9
+// @version      1.8.0
 // @description  Shows combined Yellow and Green Buzz with configurable sales counts and a clickable sold-model list, or only the avatar, in Civitai's top-right account button.
 // @match        https://civitai.com/*
 // @match        https://civitai.green/*
 // @match        https://civitai.red/*
 // @run-at       document-start
 // @grant        GM_registerMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @noframes
 // ==/UserScript==
 
 (() => {
@@ -17,7 +20,11 @@
   const YELLOW_RGB = 'rgb(245, 159, 0)';
   const BUZZ_DASHBOARD_URL = 'https://civitai.red/user/buzz-dashboard';
   const BUZZ_ACCOUNT_PATH = '/api/trpc/buzz.getBuzzAccount';
+  const BUZZ_HISTORY_PATH = '/api/trpc/buzz.getUserTransactions';
+  const HOUR_MS = 60 * 60 * 1000;
+  const BUZZ_REQUEST_TIMEOUT_MS = 20 * 1000;
   const EXACT_BUZZ_CACHE_KEY = 'civitai-yellow-green-buzz-exact-v1';
+  const EXACT_BUZZ_RETRY_KEY = `${EXACT_BUZZ_CACHE_KEY}-retry`;
   const EXACT_BUZZ_REFRESH_MS = 60 * 1000;
   const BUZZ_CHANGE_REFRESH_DELAY_MS = 300;
   const INITIAL_REFRESH_DELAY_MS = 2 * 1000;
@@ -27,12 +34,17 @@
     'civitai-yellow-green-buzz-sale-model-metadata-v1';
   const SALES_MODEL_METADATA_CACHE_LIMIT = 2000;
   const SALES_LOCK_KEY = `${SALES_CACHE_KEY}-lock`;
+  const SALES_REQUESTS_KEY = `${SALES_CACHE_KEY}-requests`;
+  const SALES_SCAN_KEY = `${SALES_CACHE_KEY}-scan`;
+  const CIVITAI_HOSTS = ['civitai.com', 'civitai.green', 'civitai.red'];
+  // Browser locks are origin-scoped. Each host gets part of the script's
+  // budget, leaving at least half of the 120 reads/hour for the site itself.
+  const SALES_READS_PER_ORIGIN_PER_HOUR = 20;
   const SALES_PERIOD_KEY = 'civitai-yellow-buzz-sales-period-v1';
   const AVATAR_ONLY_KEY = 'civitai-yellow-green-buzz-avatar-only-v1';
   const SALES_COLOR_SETTINGS_KEY =
     'civitai-yellow-buzz-sales-color-settings-v1';
-  const SALES_REFRESH_MS = 2 * 60 * 1000;
-  const SALES_LOCK_MS = 30 * 1000;
+  const SALES_REFRESH_MS = 10 * 60 * 1000;
   const SALES_PAGE_SIZE = 200;
   const PURCHASE_TRANSACTION_TYPE = 6;
   const SALES_SINGLE_CLICK_DELAY_MS = 350;
@@ -60,7 +72,8 @@
     exactCombinedValue: null,
     exactCombinedText: '',
     exactBuzzLoading: false,
-    exactBuzzRefreshPending: false,
+    exactBuzzRefreshPending: 0,
+    exactBuzzRetryAt: 0,
     buzzChangeRefreshTimer: null,
     nativeBuzzObserver: null,
     nativeBuzzRoot: null,
@@ -80,7 +93,7 @@
     updatePending: false,
   };
 
-  console.info('[Civitai Buzz] Script v1.7.9 loaded');
+  console.info('[Civitai Buzz] Script v1.8.0 loaded');
 
   function loadAvatarOnly() {
     try {
@@ -91,6 +104,7 @@
   }
 
   function applyAvatarOnly(enabled) {
+    const wasEnabled = state.avatarOnly;
     state.avatarOnly = enabled;
     setAttributeIfChanged(
       document.documentElement,
@@ -99,6 +113,7 @@
     );
     if (enabled) closeSalesTooltip();
     queueUpdate();
+    if (wasEnabled && !enabled) scheduleInitialRefresh();
   }
 
   function saveAvatarOnly(enabled) {
@@ -357,14 +372,12 @@
       state.salesByColor?.yellow !== cached.byColor.yellow ||
       state.salesByColor?.green !== cached.byColor.green ||
       JSON.stringify(state.salesModels) !== JSON.stringify(cached.models) ||
-      state.salesPeriodKey !== cached.periodKey ||
-      state.salesError !== '';
+      state.salesPeriodKey !== cached.periodKey;
 
     state.salesCount = cached.count;
     state.salesByColor = { ...cached.byColor };
     state.salesModels = cached.models;
     state.salesPeriodKey = cached.periodKey;
-    state.salesError = '';
     if (changed) {
       closeSalesTooltip();
       queueUpdate();
@@ -387,55 +400,67 @@
       store.entries[period] = cached;
       localStorage.setItem(SALES_CACHE_KEY, JSON.stringify(store));
     } catch {
-      // Continue without cross-tab caching.
+      if (period === state.salesPeriod) applySalesCache(cached);
+      return false;
     }
 
     if (period === state.salesPeriod) applySalesCache(cached);
+    return true;
   }
 
-  function acquireSalesRefreshLock(periodKey) {
-    const token = `${Date.now()}-${Math.random()}`;
-    const lockKey = `${SALES_LOCK_KEY}:${periodKey}`;
+  function readSalesRequests() {
+    const saved = JSON.parse(localStorage.getItem(SALES_REQUESTS_KEY) || 'null');
+    const cutoff = Date.now() - HOUR_MS;
+    return {
+      attempts: (saved?.attempts || []).filter(
+        (at) => Number.isFinite(at) && at > cutoff
+      ),
+      retryAt: Number.isFinite(saved?.retryAt) ? saved.retryAt : 0,
+      message: typeof saved?.message === 'string' ? saved.message : '',
+    };
+  }
+
+  function readHistoryCooldown() {
+    if (typeof GM_getValue !== 'function') return 0;
 
     try {
-      const existing = JSON.parse(
-        localStorage.getItem(lockKey) || 'null'
-      );
-
-      if (existing?.expiresAt > Date.now()) return null;
-
-      localStorage.setItem(
-        lockKey,
-        JSON.stringify({
-          token,
-          expiresAt: Date.now() + SALES_LOCK_MS,
-        })
-      );
-
-      const saved = JSON.parse(
-        localStorage.getItem(lockKey) || 'null'
-      );
-
-      return saved?.token === token ? { lockKey, token } : null;
+      return Math.max(0, ...CIVITAI_HOSTS.map((host) => {
+        const retryAt = GM_getValue(`${SALES_REQUESTS_KEY}:${host}`, 0);
+        return Number.isFinite(retryAt) ? retryAt : 0;
+      }));
     } catch {
-      // localStorage can be disabled; an in-tab loading flag still prevents
-      // duplicate requests in this tab.
-      return { lockKey, token };
+      return 0;
     }
   }
 
-  function releaseSalesRefreshLock(lock) {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem(lock.lockKey) || 'null'
-      );
+  function readSalesPause(requests, now = Date.now()) {
+    const sharedRetryAt = readHistoryCooldown();
+    if (sharedRetryAt > now && sharedRetryAt >= requests.retryAt) {
+      return 'Civitai temporarily limited Buzz history reads.';
+    }
+    if (requests.retryAt > now) return requests.message;
+    if (requests.attempts.length >= SALES_READS_PER_ORIGIN_PER_HOUR) {
+      return 'The script is waiting for its Buzz history read budget to recover.';
+    }
+    return '';
+  }
 
-      if (saved?.token === lock.token) {
-        localStorage.removeItem(lock.lockKey);
+  function pauseSalesAfterError(error) {
+    const requests = readSalesRequests();
+    if (error.retryAt && typeof GM_setValue === 'function') {
+      // Only the locked writer for this host updates its slot.
+      try {
+        GM_setValue(`${SALES_REQUESTS_KEY}:${location.hostname}`, error.retryAt);
+      } catch {
+        // The same-origin cooldown is still recorded below.
       }
-    } catch {
-      // The short lease will expire on its own.
     }
+    requests.retryAt = error.retryAt || Date.now() + SALES_REFRESH_MS;
+    requests.message = error.retryAt
+      ? 'Civitai temporarily limited Buzz history reads.'
+      : 'Buzz history is temporarily unavailable.';
+    localStorage.setItem(SALES_REQUESTS_KEY, JSON.stringify(requests));
+    return requests.message;
   }
 
   function serializeTransactionInput(input) {
@@ -534,32 +559,75 @@
     return serialized;
   }
 
-  async function fetchTransactionPage(input) {
-    const serialized = serializeTransactionInput(input);
-    const url =
-      '/api/trpc/buzz.getUserTransactions?input=' +
-      encodeURIComponent(JSON.stringify(serialized));
+  function getRateLimitRetryAt(response, error, now) {
+    const retryAfter = response.headers?.get('Retry-After')?.trim();
+    const headerAt = retryAfter && /^\d+$/.test(retryAfter)
+      ? now + Number(retryAfter) * 1000
+      : Date.parse(retryAfter);
+    const rateLimit = error?.data?.rateLimit;
+    const serverAt = Date.parse(rateLimit?.retryAt);
+    const secondsAt = Number.isFinite(rateLimit?.retryAfterSeconds)
+      ? now + rateLimit.retryAfterSeconds * 1000
+      : 0;
+    const candidates = [headerAt, serverAt, secondsAt].filter(
+      (at) => Number.isFinite(at) && at >= now
+    );
+    return candidates.length
+      ? Math.max(now + 30 * 1000, ...candidates)
+      : now + HOUR_MS;
+  }
 
+  async function fetchBuzzData(url) {
     const response = await fetch(url, {
+      cache: 'no-store',
       credentials: 'same-origin',
+      signal: AbortSignal.timeout(BUZZ_REQUEST_TIMEOUT_MS),
       headers: {
         'x-client': 'web',
         'x-client-date': String(Date.now()),
       },
     });
 
-    const body = await response.json().catch(() => null);
-
+    const payload = await response.json().catch(() => null);
+    const body = Array.isArray(payload) ? payload[0] : payload;
     if (!response.ok || body?.error) {
-      const message =
-        body?.error?.json?.message ||
-        body?.error?.message ||
-        `Transaction request failed (${response.status})`;
-      throw new Error(message);
+      let detail;
+      try {
+        detail = deserializeTransactionData(body?.error);
+      } catch {
+        // An HTTP 429 still carries useful headers if its body is unreadable.
+      }
+      const error = new Error(detail?.message || `Buzz request failed (${response.status})`);
+      if (
+        response.status === 429 ||
+        detail?.data?.httpStatus === 429 ||
+        detail?.data?.code === 'TOO_MANY_REQUESTS' ||
+        detail?.code === -32029
+      ) {
+        error.retryAt = getRateLimitRetryAt(response, detail, Date.now());
+      }
+      throw error;
     }
 
-    const data = deserializeTransactionData(body?.result?.data);
+    return deserializeTransactionData(body?.result?.data);
+  }
 
+  async function fetchTransactionPage(input) {
+    const requests = readSalesRequests();
+    const pause = readSalesPause(requests);
+    if (pause) {
+      const error = new Error(pause);
+      error.historyPaused = true;
+      throw error;
+    }
+
+    // Called under the history lock. Reserve each page before sending it,
+    // including requests interrupted by a tab closing or a network failure.
+    requests.attempts.push(Date.now());
+    localStorage.setItem(SALES_REQUESTS_KEY, JSON.stringify(requests));
+
+    const serialized = encodeURIComponent(JSON.stringify(serializeTransactionInput(input)));
+    const data = await fetchBuzzData(`${BUZZ_HISTORY_PATH}?input=${serialized}`);
     if (!data || !Array.isArray(data.transactions)) {
       throw new Error('Civitai returned an unexpected transaction response');
     }
@@ -709,7 +777,10 @@
   async function fetchSaleModelMetadata(modelVersionId) {
     const response = await fetch(
       `/api/v1/model-versions/${encodeURIComponent(modelVersionId)}`,
-      { credentials: 'same-origin' }
+      {
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(BUZZ_REQUEST_TIMEOUT_MS),
+      }
     );
     if (!response.ok) return null;
 
@@ -780,15 +851,36 @@
   }
 
   async function fetchSales(bounds) {
+    const scanKey = `${SALES_SCAN_KEY}:${bounds.period}`;
+    let scan;
+    try {
+      scan = JSON.parse(localStorage.getItem(scanKey) || 'null');
+    } catch {
+      // An unreadable checkpoint can be rebuilt within the history budget.
+    }
+    if (
+      scan?.periodKey !== bounds.periodKey ||
+      !Array.isArray(scan.yellow) ||
+      !Array.isArray(scan.green) ||
+      !Array.isArray(scan.groups) ||
+      !Array.isArray(scan.cursors)
+    ) scan = null;
+
     const saleIds = {
-      yellow: new Set(),
-      green: new Set(),
+      yellow: new Set(scan?.yellow),
+      green: new Set(scan?.green),
     };
-    const salesByModel = new Map();
-    const seenCursors = new Set();
-    let cursor;
+    const salesByModel = new Map(scan?.groups);
+    const seenCursors = new Set(scan?.cursors);
+    let cursor = scan?.cursors.at(-1);
 
     do {
+      if (
+        document.hidden ||
+        state.avatarOnly ||
+        getUtcSalesBounds().periodKey !== bounds.periodKey
+      ) return null;
+
       const page = await fetchTransactionPage({
         start: bounds.start,
         end: bounds.end,
@@ -829,10 +921,21 @@
       }
 
       const nextCursor = page.cursor ? String(page.cursor) : '';
-      if (!nextCursor || seenCursors.has(nextCursor)) break;
+      if (!nextCursor) break;
+      if (seenCursors.has(nextCursor)) {
+        localStorage.removeItem(scanKey);
+        throw new Error('Civitai repeated a Buzz history cursor');
+      }
 
       seenCursors.add(nextCursor);
       cursor = nextCursor;
+      localStorage.setItem(scanKey, JSON.stringify({
+        periodKey: bounds.periodKey,
+        yellow: [...saleIds.yellow],
+        green: [...saleIds.green],
+        groups: [...salesByModel],
+        cursors: [...seenCursors],
+      }));
     } while (cursor);
 
     const modelGroups = [...salesByModel.values()];
@@ -856,55 +959,71 @@
         left.name.localeCompare(right.name)
       ),
       modelGroups,
+      scanKey,
     };
   }
 
-  async function refreshSalesIfNeeded(force = false) {
-    if (state.salesLoading) return;
-
-    const bounds = getUtcSalesBounds();
-    const cached = loadSalesCache(bounds.period, bounds.periodKey);
-
-    if (cached) applySalesCache(cached);
-
-    if (
-      !force &&
-      cached &&
-      Array.isArray(cached.models) &&
-      Date.now() - cached.savedAt < SALES_REFRESH_MS
-    ) {
-      return;
-    }
-
-    const lock = acquireSalesRefreshLock(bounds.periodKey);
-    if (!lock) return;
-
-    state.salesLoading = true;
-    state.salesError = '';
+  function setSalesError(message) {
+    if (state.salesError === message) return;
+    state.salesError = message;
+    closeSalesTooltip();
     queueUpdate();
+  }
+
+  async function refreshSalesIfNeeded() {
+    if (state.salesLoading || state.avatarOnly || document.hidden || !findTopBuzz()) return;
+    const bounds = getUtcSalesBounds();
+    const { period, periodKey } = bounds;
+    const applyFreshCache = () => {
+      const cached = loadSalesCache(period, periodKey);
+      applySalesCache(cached);
+      if (!Array.isArray(cached?.models) || Date.now() - cached.savedAt >= SALES_REFRESH_MS) {
+        return false;
+      }
+      setSalesError('');
+      return true;
+    };
+
+    if (applyFreshCache()) return;
+    state.salesLoading = true;
 
     try {
-      const sales = await fetchSales(bounds);
-      saveSalesCache(bounds.period, bounds.periodKey, sales);
+      if (!navigator.locks) throw new Error('Browser locks are unavailable');
+      await navigator.locks.request(SALES_LOCK_KEY, { ifAvailable: true }, async (lock) => {
+        if (!lock || getUtcSalesBounds().periodKey !== periodKey || applyFreshCache()) return;
 
-      const models = await hydrateSaleModels(sales.modelGroups);
-      saveSalesCache(bounds.period, bounds.periodKey, {
-        byColor: sales.byColor,
-        models,
+        const pause = readSalesPause(readSalesRequests());
+        setSalesError(pause);
+        if (pause) return;
+        queueUpdate();
+
+        try {
+          const sales = await fetchSales(bounds);
+          if (!sales) return;
+          setSalesError('');
+          if (!saveSalesCache(period, periodKey, sales)) {
+            throw new Error('Could not save the shared Buzz sales cache');
+          }
+          localStorage.removeItem(sales.scanKey);
+
+          if (sales.modelGroups.length) {
+            const models = await hydrateSaleModels(sales.modelGroups);
+            saveSalesCache(period, periodKey, { byColor: sales.byColor, models });
+          }
+        } catch (error) {
+          const message = error.historyPaused ? error.message : pauseSalesAfterError(error);
+          if (getUtcSalesBounds().periodKey === periodKey) setSalesError(message);
+          if (!error.historyPaused && !error.retryAt) {
+            console.warn(`[Civitai Buzz] Could not update ${period} sales:`, error);
+          }
+        }
       });
-    } catch (error) {
-      if (bounds.period === state.salesPeriod) {
-        state.salesError = error?.message || String(error);
-      }
-      console.warn(
-        `[Civitai Buzz] Could not update ${bounds.period} sales:`,
-        error
-      );
+    } catch {
+      setSalesError('Shared Buzz history storage or locking is unavailable.');
     } finally {
       state.salesLoading = false;
-      releaseSalesRefreshLock(lock);
       queueUpdate();
-      if (bounds.period !== state.salesPeriod) refreshSalesIfNeeded();
+      if (getUtcSalesBounds().periodKey !== periodKey) refreshSalesIfNeeded();
     }
   }
 
@@ -967,8 +1086,8 @@
     return null;
   }
 
-  function saveExactBuzzCache(balances) {
-    const cached = { ...balances, savedAt: Date.now() };
+  function saveExactBuzzCache(balances, requestedAt) {
+    const cached = { ...balances, requestedAt, savedAt: Date.now() };
 
     try {
       localStorage.setItem(EXACT_BUZZ_CACHE_KEY, JSON.stringify(cached));
@@ -983,28 +1102,7 @@
     const input = encodeURIComponent(JSON.stringify({
       json: { authed: true },
     }));
-    const response = await fetch(
-      `${BUZZ_ACCOUNT_PATH}?input=${input}`,
-      {
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: {
-          'x-client': 'web',
-          'x-client-date': String(Date.now()),
-        },
-      }
-    );
-    const body = await response.json().catch(() => null);
-
-    if (!response.ok || body?.error) {
-      const message =
-        body?.error?.json?.message ||
-        body?.error?.message ||
-        `Buzz account request failed (${response.status})`;
-      throw new Error(message);
-    }
-
-    const data = deserializeTransactionData(body?.result?.data);
+    const data = await fetchBuzzData(`${BUZZ_ACCOUNT_PATH}?input=${input}`);
     const yellow = data?.yellow;
     const green = data?.green;
     if (
@@ -1019,47 +1117,57 @@
     return { yellow, green };
   }
 
-  async function refreshExactBuzzIfNeeded(force = false) {
+  async function refreshExactBuzzIfNeeded(changedAt = 0) {
+    if (state.avatarOnly || (document.hidden && !changedAt) || !findTopBuzz()) return;
     if (state.exactBuzzLoading) {
       // A spend can arrive while an earlier balance request is in flight.
-      if (force) state.exactBuzzRefreshPending = true;
+      state.exactBuzzRefreshPending = Math.max(state.exactBuzzRefreshPending, changedAt);
       return;
     }
-
-    const cached = loadExactBuzzCache();
-    if (
-      cached &&
-      (
-        !Number.isFinite(state.exactYellowValue) ||
-        !Number.isFinite(state.exactGreenValue)
-      )
-    ) {
-      applyExactBuzzCache(cached);
-    }
-
-    if (
-      !force &&
-      cached &&
-      Date.now() - cached.savedAt < EXACT_BUZZ_REFRESH_MS
-    ) {
-      return;
-    }
-
     state.exactBuzzLoading = true;
 
+    const refresh = async () => {
+      if (state.avatarOnly || (document.hidden && !changedAt) || !findTopBuzz()) return;
+      const cached = loadExactBuzzCache();
+      applyExactBuzzCache(cached);
+      if (
+        cached &&
+        Date.now() - cached.savedAt < EXACT_BUZZ_REFRESH_MS &&
+        (!changedAt || cached.requestedAt >= changedAt)
+      ) return;
+
+      let retryAt = state.exactBuzzRetryAt;
+      try {
+        retryAt = Math.max(retryAt, Number(localStorage.getItem(EXACT_BUZZ_RETRY_KEY)) || 0);
+      } catch {
+        // Keep the local cooldown if browser storage is disabled.
+      }
+      const requestedAt = Date.now();
+      if (requestedAt < retryAt) return;
+
+      try {
+        saveExactBuzzCache(await fetchExactBuzzBalances(), requestedAt);
+      } catch (error) {
+        state.exactBuzzRetryAt = error.retryAt || Date.now() + EXACT_BUZZ_REFRESH_MS;
+        try {
+          localStorage.setItem(EXACT_BUZZ_RETRY_KEY, String(state.exactBuzzRetryAt));
+        } catch {
+          // The balance refresh still backs off in this tab.
+        }
+        console.warn('[Civitai Buzz] Could not update exact Buzz balances:', error);
+      }
+    };
+
     try {
-      saveExactBuzzCache(await fetchExactBuzzBalances());
+      if (navigator.locks) await navigator.locks.request(EXACT_BUZZ_CACHE_KEY, refresh);
+      else await refresh();
     } catch (error) {
-      console.warn(
-        '[Civitai Buzz] Could not update exact Buzz balances:',
-        error
-      );
+      console.warn('[Civitai Buzz] Could not coordinate exact balance refresh:', error);
     } finally {
       state.exactBuzzLoading = false;
-      if (state.exactBuzzRefreshPending) {
-        state.exactBuzzRefreshPending = false;
-        refreshExactBuzzIfNeeded(true);
-      }
+      const pending = state.exactBuzzRefreshPending;
+      state.exactBuzzRefreshPending = 0;
+      if (pending) refreshExactBuzzIfNeeded(pending);
     }
   }
 
@@ -1100,10 +1208,11 @@
     state.nativeBuzzSignature = signature;
     if (!hadPreviousValue) return;
 
+    const changedAt = Date.now();
     clearTimeout(state.buzzChangeRefreshTimer);
     state.buzzChangeRefreshTimer = setTimeout(() => {
       state.buzzChangeRefreshTimer = null;
-      refreshExactBuzzIfNeeded(true);
+      refreshExactBuzzIfNeeded(changedAt);
     }, BUZZ_CHANGE_REFRESH_DELAY_MS);
   }
 
@@ -1668,6 +1777,14 @@
 
     tooltip.append(heading, summary);
 
+    if (state.salesError) {
+      const status = document.createElement('div');
+      status.textContent = `Showing saved sales. ${state.salesError}`;
+      status.style.setProperty('font-size', '11px');
+      status.style.setProperty('margin-bottom', '6px');
+      tooltip.appendChild(status);
+    }
+
     if (state.salesModels.length) {
       const list = document.createElement('div');
       list.style.setProperty('display', 'flex');
@@ -1865,9 +1982,11 @@
     if (displayedPeriod.textContent !== periodLabel) {
       displayedPeriod.textContent = periodLabel;
     }
-    badge.setAttribute(
+    setAttributeIfChanged(
+      badge,
       'aria-label',
       `${SALES_PERIODS[state.salesPeriod]} paid-model sales. ` +
+      (state.salesError ? `${state.salesError} ` : '') +
       'Hover for sold models; activate to cycle the period; ' +
       'Shift+activate for settings.'
     );
@@ -1876,7 +1995,11 @@
       const color = getSalesCountColor(state.salesCount);
       const countText = String(state.salesCount);
       if (number.textContent !== countText) number.textContent = countText;
-      badge.removeAttribute('title');
+      if (state.salesError) {
+        setAttributeIfChanged(badge, 'title', `Showing saved sales. ${state.salesError}`);
+      } else {
+        badge.removeAttribute('title');
+      }
       badge.style.setProperty(
         'display',
         'inline-flex',
@@ -1894,7 +2017,8 @@
       );
     } else if (state.salesLoading) {
       if (number.textContent !== '…') number.textContent = '…';
-      badge.title = `Loading ${periodLabel} paid-model sales. Click to cycle; double-click or hold for settings.`;
+      setAttributeIfChanged(badge, 'title',
+        `Loading ${periodLabel} paid-model sales. Click to cycle; double-click or hold for settings.`);
       badge.style.setProperty('display', 'inline-flex', 'important');
       badge.style.setProperty(
         'color',
@@ -1911,9 +2035,9 @@
       if (number.textContent !== fallbackText) {
         number.textContent = fallbackText;
       }
-      badge.title = state.salesError
-        ? `Could not load ${periodLabel} sales: ${state.salesError}. Double-click or hold for settings.`
-        : `Waiting to load ${periodLabel} paid-model sales. Click to cycle; double-click or hold for settings.`;
+      setAttributeIfChanged(badge, 'title', state.salesError
+        ? `${state.salesError} Double-click or hold for settings.`
+        : `Waiting to load ${periodLabel} paid-model sales. Click to cycle; double-click or hold for settings.`);
       badge.style.setProperty('display', 'inline-flex', 'important');
       badge.style.setProperty(
         'color',
@@ -1996,6 +2120,7 @@
     const top = findTopBuzz();
     if (!top) return;
 
+    if (!state.nativeBuzzRoot) scheduleInitialRefresh();
     watchNativeBuzz(top.root, top.text);
     updateSalesBadge(top.root);
 
@@ -2044,10 +2169,8 @@
 
   function scheduleInitialRefresh() {
     setTimeout(() => {
-      // Always check the server shortly after startup. Without force=true, a
-      // recently cached value could postpone this check for up to two minutes.
-      refreshExactBuzzIfNeeded(true);
-      refreshSalesIfNeeded(true);
+      refreshExactBuzzIfNeeded();
+      refreshSalesIfNeeded();
     }, INITIAL_REFRESH_DELAY_MS);
   }
 
@@ -2162,12 +2285,20 @@
         return;
       }
 
-      if (event.key !== SALES_CACHE_KEY) return;
+      if (event.key !== SALES_CACHE_KEY && event.key !== SALES_REQUESTS_KEY) return;
 
       const bounds = getUtcSalesBounds();
-      applySalesCache(
-        loadSalesCache(bounds.period, bounds.periodKey)
-      );
+      const cached = loadSalesCache(bounds.period, bounds.periodKey);
+      applySalesCache(cached);
+      if (cached && Date.now() - cached.savedAt < SALES_REFRESH_MS) {
+        setSalesError('');
+      } else if (event.key === SALES_REQUESTS_KEY) {
+        try {
+          setSalesError(readSalesPause(readSalesRequests()));
+        } catch {
+          // Leave the cached badge available if shared storage fails.
+        }
+      }
     });
 
     document.addEventListener('click', (event) => {
@@ -2206,14 +2337,10 @@
       changes. The interval repairs the display if that happens.
     */
     setInterval(queueUpdate, UI_REPAIR_MS);
-    setInterval(
-      () => refreshExactBuzzIfNeeded(true),
-      EXACT_BUZZ_REFRESH_MS
-    );
+    setInterval(refreshExactBuzzIfNeeded, EXACT_BUZZ_REFRESH_MS);
     setInterval(refreshSalesIfNeeded, 30 * 1000);
 
     runSeveralTimes();
-    scheduleInitialRefresh();
   }
 
   if (document.documentElement) {
