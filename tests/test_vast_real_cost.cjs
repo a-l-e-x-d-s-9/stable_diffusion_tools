@@ -288,6 +288,15 @@ const server = http.createServer((req, res) => {
         const instanceCards = 'document.querySelectorAll(".instance-list article")';
         const estimate = index => `${instanceCards}[${index}]?.querySelector('.vrc-instance-costs')`;
         const hideButton = index => `${instanceCards}[${index}]?.querySelector('.vrc-hide-machine')`;
+        const likeButton = index => `${instanceCards}[${index}]?.querySelector('.vrc-like-machine')`;
+        const commentButton = index => `${instanceCards}[${index}]?.querySelector('.vrc-comment-machine')`;
+        const commentBox = `document.querySelector('#vrc-feedback-dialog textarea')`;
+        const saveComment = `document.querySelector('#vrc-feedback-dialog [type="submit"]').click()`;
+        const note = JSON.stringify('Fast downloads\n<em>Good host</em>');
+        const searchFeedback = `[...document.querySelectorAll('[data-aid="RowElement"]')].map(row =>
+          [row.querySelector('.vrc-feedback-liked:not([hidden])')?.textContent ?? null,
+           row.querySelector('.vrc-feedback-comment')?.textContent ?? null])`;
+        const noFeedback = [[null, null], [null, null], [null, null]];
         await until(`${estimate(0)}?.textContent.includes('8h $2.006') && ${estimate(1)}?.textContent.includes('Data (once) $0.000')`, instancesSession);
         assert.deepEqual(await evaluate(`[...${estimate(0)}.querySelectorAll('strong')].map(node => node.textContent)`, instancesSession),
           ['$0.620', '$0.818', '$1.214', '$2.006', '$0.422']);
@@ -295,10 +304,53 @@ const server = http.createServer((req, res) => {
         assert.equal(await evaluate(`${hideButton(0)}.textContent`, instancesSession), 'Unhide on Create');
         assert.equal(await evaluate(`document.querySelectorAll('.vrc-refresh-controls, .vrc-machine-collapsed').length`, instancesSession), 0);
         assert.equal(await evaluate('autoRefreshTimers.size', instancesSession), 0);
+        await evaluate(`${likeButton(0)}.click(); ${commentButton(0)}.click();
+          ${commentBox}.value = ${note}; ${saveComment}`, instancesSession);
+        await until(`${likeButton(1)}.getAttribute('aria-pressed') === 'true' &&
+          ${commentButton(1)}.textContent === 'Edit comment'`, instancesSession);
+        await evaluate(`${commentButton(1)}.click()`, instancesSession);
+        assert.equal(await evaluate(`${commentBox}.value`, instancesSession), JSON.parse(note));
+        await evaluate(`${commentBox}.value = 'Unsaved edit';
+          document.querySelector('#vrc-feedback-dialog [type="button"]').click()`, instancesSession);
         await evaluate(`${hideButton(0)}.click()`, instancesSession);
         await cdp('Target.activateTarget', { targetId });
-        await until(`document.querySelectorAll('.vrc-machine-collapsed').length === 0`);
+        await until(`document.querySelectorAll('.vrc-machine-collapsed').length === 0 &&
+          document.querySelectorAll('.vrc-machine-feedback').length === 2`);
+        const likedWithComment = [['👍 Liked', JSON.parse(note)], ['👍 Liked', JSON.parse(note)], ...noFeedback];
+        assert.deepEqual(await evaluate(searchFeedback), likedWithComment,
+          'Both offers for the rated machine must display its saved feedback as plain text');
+        await setWidth(1240);
+        await until(`(() => {
+          const pane = document.querySelector('[data-testid="results-scroll-area"]');
+          const note = document.querySelector('.vrc-machine-feedback');
+          const totals = document.querySelector('.vrc-costs');
+          return pane.scrollWidth > pane.clientWidth && note.getBoundingClientRect().top >= totals.getBoundingClientRect().bottom;
+        })()`);
+        assert.equal(await evaluate(`(() => {
+          const pane = document.querySelector('[data-testid="results-scroll-area"]');
+          pane.scrollLeft = pane.scrollWidth;
+          const note = document.querySelector('.vrc-machine-feedback').getBoundingClientRect();
+          return note.left >= pane.getBoundingClientRect().left && note.right <= pane.getBoundingClientRect().right;
+        })()`), true, 'Feedback should remain readable when scrolling the card horizontally');
+        await setWidth(1680);
+        await cdp('Page.reload', {}, sessionId);
+        await ready();
+        assert.deepEqual(await evaluate(searchFeedback), likedWithComment, 'Feedback must survive a later search');
+        await evaluate(`document.querySelector('[data-testid="machine-id"] span').textContent = ' m:999999 '`);
+        await until(`document.querySelectorAll('.vrc-machine-feedback').length === 1`);
+        await evaluate('draw()');
+        await until(`document.querySelectorAll('.vrc-machine-feedback').length === 2`);
         await cdp('Target.activateTarget', { targetId:instancesTarget });
+        await evaluate(`${likeButton(1)}.click()`, instancesSession);
+        await cdp('Target.activateTarget', { targetId });
+        await until(`!document.querySelector('.vrc-feedback-liked:not([hidden])')`);
+        assert.deepEqual(await evaluate(searchFeedback), [[null, JSON.parse(note)], [null, JSON.parse(note)], ...noFeedback]);
+        await cdp('Target.activateTarget', { targetId:instancesTarget });
+        await evaluate(`${commentButton(0)}.click(); ${commentBox}.value = ''; ${saveComment}`, instancesSession);
+        await cdp('Target.activateTarget', { targetId });
+        await until(`!document.querySelector('.vrc-machine-feedback')`);
+        await cdp('Target.activateTarget', { targetId:instancesTarget });
+        await until(`${commentButton(1)}.textContent === 'Add comment'`, instancesSession);
         await until(`${hideButton(1)}.textContent === 'Hide on Create'`, instancesSession);
         await evaluate(`${hideButton(1)}.click()`, instancesSession);
         await until(`${hideButton(0)}.getAttribute('aria-pressed') === 'true'`, instancesSession);
@@ -313,7 +365,7 @@ const server = http.createServer((req, res) => {
         await evaluate(`document.querySelector('.vrc-hide-machine').click()`);
         await cdp('Target.activateTarget', { targetId:instancesTarget });
         await until(`${hideButton(0)}.textContent === 'Hide on Create'`, instancesSession);
-        console.log('PASS Instances: separate rental rates, missing rates, card replacement, and live Create hide/unhide across tabs');
+        console.log('PASS Instances: rental costs, hiding, and saved likes and comments shared with Create');
       }
       await cdp('Target.disposeBrowserContext', { browserContextId });
       console.log(`PASS ${mode}: machine hiding, ranking, layout, rerenders, row reuse, persistence, unhide, stable DOM`);

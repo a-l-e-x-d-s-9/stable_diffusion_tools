@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Vast.ai Real Cost (1h / 2h / 4h / 8h + Bandwidth)
 // @namespace    https://cloud.vast.ai/
-// @version      1.12.3
-// @description  Show rental and transfer totals on Create and Instances, hide machines from Create, and highlight and refresh marketplace offers.
+// @version      1.13.0
+// @description  Show rental and transfer totals, hide machines, save likes and comments, and highlight and refresh marketplace offers.
 // @match        https://cloud.vast.ai/create/*
 // @match        https://cloud.vast.ai/create
 // @match        https://cloud.vast.ai/instances/*
@@ -52,6 +52,9 @@
   if (savedHidden) saveHiddenMachines(hiddenMachines);
   let showHidden = false;
 
+  const FEEDBACK_KEY = 'vast-real-cost-machine-feedback-v1:';
+  const feedback = new Map();
+
   const REFRESH_KEY = 'vast-real-cost-refresh-v1';
   let savedRefresh;
   try { savedRefresh = JSON.parse(localStorage.getItem(REFRESH_KEY) || 'null'); }
@@ -78,7 +81,7 @@
   const HOURS = [1, 2, 4, 8];
   const INSTANCE_DETAILS = '[data-testid="instance-card-view-description"]';
   const SEARCH_CONTROLS = '.vrc-search-controls';
-  const OWN_UI = `.vrc-costs, .vrc-hide-machine, ${SEARCH_CONTROLS}, .vrc-instance-extras, #vrc-dialog, #vrc-style`;
+  const OWN_UI = `.vrc-costs, .vrc-hide-machine, ${SEARCH_CONTROLS}, .vrc-instance-extras, .vrc-machine-feedback, #vrc-feedback-dialog, #vrc-dialog, #vrc-style`;
   const CARD_WIDTH = 1075;
   const money = (n) => '$' + n.toFixed(3);
   let scheduled = false;
@@ -175,15 +178,23 @@
   };
 
   const CSS = `
-    #vrc-dialog { position:fixed; right:16px; top:16px; z-index:2147483001;
+    :is(#vrc-dialog, #vrc-feedback-dialog) {
       background:#19232e; color:#f2f6fd; border:1px solid #537495; border-radius:10px;
-      padding:16px; width:280px; box-shadow:0 8px 30px #0008; font:13px Arial,sans-serif; }
+      padding:16px; box-shadow:0 8px 30px #0008; font:13px Arial,sans-serif;
+    }
+    #vrc-dialog { position:fixed; right:16px; top:16px; z-index:2147483001; width:280px; }
     #vrc-dialog label { display:flex; align-items:center; justify-content:space-between; margin:12px 0; gap:12px; }
     #vrc-dialog input { width:90px; padding:5px; background:#f7fbff; color:#111; border:1px solid #aaa;
       border-radius:4px; font-size:13px; }
-    #vrc-dialog button { cursor:pointer; padding:6px 10px; margin-right:6px; }
+    :is(#vrc-dialog, #vrc-feedback-dialog) button { cursor:pointer; padding:6px 10px; margin-right:6px; }
     #vrc-dialog .vrc-help { color:#bac9d7; font-size:11px; line-height:1.45; margin-top:10px; }
-    .vrc-hide-machine, .vrc-hidden-toggle, .vrc-refresh-now {
+    #vrc-feedback-dialog label { display:block; margin-bottom:8px; font-weight:700; }
+    #vrc-feedback-dialog textarea {
+      display:block; box-sizing:border-box; width:min(360px, calc(100vw - 72px));
+      margin-bottom:10px; padding:6px; resize:vertical; font:inherit;
+      background:#f7fbff; color:#111; border:1px solid #aaa; border-radius:4px;
+    }
+    .vrc-hide-machine, .vrc-hidden-toggle, .vrc-refresh-now, .vrc-feedback-controls button {
       cursor:pointer; color:inherit; background:transparent; border:1px solid #718096;
       border-radius:4px; font:11px Arial,sans-serif; line-height:16px;
       padding:2px 6px; box-sizing:border-box;
@@ -211,6 +222,17 @@
       display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; font-size:11px;
     }
     .vrc-instance-extras .vrc-hide-machine { white-space:nowrap; color:inherit; }
+    .vrc-feedback-controls { display:flex; flex-wrap:wrap; gap:4px; }
+    .vrc-feedback-controls [aria-pressed="true"], .vrc-feedback-liked { color:#6fcf97; }
+    .vrc-feedback-controls [aria-pressed="true"] { border-color:currentColor; }
+    .vrc-machine-feedback { font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .vrc-feedback-liked { margin-right:8px; }
+    .vrc-instance-extras > .vrc-machine-feedback { flex:0 0 100%; }
+    .results-table [data-aid="RowElement"] > .vrc-machine-feedback {
+      position:sticky; left:12px; width:fit-content; max-width:calc(100% - 24px);
+      max-width:min(calc(100% - 24px), calc(100cqw - 24px));
+      margin:0 12px; padding:4px 0 8px;
+    }
     .vrc-instance-costs {
       display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px;
       font-variant-numeric:tabular-nums;
@@ -311,6 +333,9 @@
 
     /* Put totals below the hardware details and pin them to the visible left edge. */
     @container vrc-results (width < ${CARD_WIDTH}px) {
+      .results-table [data-aid="RowElement"] .rentable-card:has(+ .vrc-machine-feedback) {
+        height:auto !important;
+      }
       .results-table [data-aid="RowElement"] .vrc-costs {
         position:sticky;
         left:12px !important;
@@ -339,7 +364,7 @@
     try {
       localStorage.setItem(key, JSON.stringify(value));
       persisted = true;
-    } catch { /* userscript storage can still save the list */ }
+    } catch { /* userscript storage can still save the value */ }
     try {
       if (typeof GM_setValue === 'function') {
         GM_setValue(key, value);
@@ -368,6 +393,38 @@
 
   function syncHiddenMachines() {
     hiddenMachines = readHiddenMachines() ?? new Set();
+    scheduleRender();
+  }
+
+  function readMachineFeedback(id, field, fallback) {
+    const key = `${FEEDBACK_KEY}${id}:${field}`;
+    if (feedback.has(key)) return feedback.get(key);
+    let value;
+    try { value = JSON.parse(localStorage.getItem(key)); }
+    catch { /* try userscript storage independently */ }
+    if (typeof value !== typeof fallback) {
+      try {
+        if (typeof GM_getValue === 'function') value = GM_getValue(key, fallback);
+      } catch { /* use the default */ }
+    }
+    if (typeof value !== typeof fallback) value = fallback;
+    feedback.set(key, value);
+    return value;
+  }
+
+  function saveMachineFeedback(id, field, value) {
+    const key = `${FEEDBACK_KEY}${id}:${field}`;
+    if (!savePersistentValue(key, value)) {
+      alert('Could not save machine feedback. Please try again.');
+      return false;
+    }
+    feedback.set(key, value);
+    scheduleRender();
+    return true;
+  }
+
+  function syncMachineFeedback() {
+    feedback.clear();
     scheduleRender();
   }
 
@@ -510,6 +567,82 @@
     return card.querySelector('[data-testid="machine-id"]')?.textContent.match(/\b(?:m|machine id):\s*(\d+)\b/i)?.[1];
   }
 
+  function editMachineComment(id) {
+    const editor = document.createElement('dialog');
+    editor.id = 'vrc-feedback-dialog';
+    editor.setAttribute('aria-labelledby', 'vrc-comment-label');
+    editor.innerHTML = `<form method="dialog">
+      <label id="vrc-comment-label" for="vrc-machine-comment"></label>
+      <textarea id="vrc-machine-comment" rows="4" autofocus></textarea>
+      <button type="submit">Save</button>
+      <button type="button">Cancel</button>
+    </form>`;
+    editor.querySelector('label').textContent = `Comment for machine ${id}`;
+    const comment = editor.querySelector('textarea');
+    comment.value = readMachineFeedback(id, 'comment', '');
+    editor.querySelector('form').addEventListener('submit', event => {
+      if (!saveMachineFeedback(id, 'comment', comment.value.trim())) event.preventDefault();
+    });
+    editor.querySelector('button[type="button"]').addEventListener('click', () => editor.close());
+    editor.addEventListener('close', () => editor.remove(), { once:true });
+    document.body.append(editor);
+    editor.showModal();
+  }
+
+  function updateFeedbackSummary(container, liked, comment) {
+    let summary = container.querySelector(':scope > .vrc-machine-feedback');
+    if (!liked && !comment) {
+      summary?.remove();
+      return;
+    }
+    if (!summary) {
+      summary = document.createElement('div');
+      summary.className = 'vrc-machine-feedback';
+      summary.innerHTML = '<strong class="vrc-feedback-liked">👍 Liked</strong><span class="vrc-feedback-comment"></span>';
+      container.append(summary);
+    }
+    summary.firstElementChild.hidden = !liked;
+    const note = summary.lastElementChild;
+    if (note.textContent !== comment) note.textContent = comment;
+  }
+
+  function updateInstanceFeedback(extras, id) {
+    let controls = extras.querySelector(':scope > .vrc-feedback-controls');
+    if (!id) {
+      controls?.remove();
+      updateFeedbackSummary(extras, false, '');
+      return;
+    }
+    if (!controls) {
+      controls = document.createElement('div');
+      controls.className = 'vrc-feedback-controls';
+      controls.innerHTML = '<button type="button" class="vrc-like-machine">👍 Like</button>' +
+        '<button type="button" class="vrc-comment-machine">Add comment</button>';
+      const [like, comment] = controls.children;
+      like.addEventListener('click', event => {
+        event.stopPropagation();
+        const machine = controls.dataset.machineId;
+        saveMachineFeedback(machine, 'liked', !readMachineFeedback(machine, 'liked', false));
+      });
+      comment.addEventListener('click', event => {
+        event.stopPropagation();
+        editMachineComment(controls.dataset.machineId);
+      });
+      extras.insertBefore(controls, extras.querySelector('.vrc-instance-costs'));
+    }
+    controls.dataset.machineId = id;
+    const [likeButton, commentButton] = controls.children;
+    const liked = readMachineFeedback(id, 'liked', false);
+    const comment = readMachineFeedback(id, 'comment', '');
+    likeButton.setAttribute('aria-pressed', String(liked));
+    likeButton.setAttribute('aria-label', `Like machine ${id}`);
+    const likeLabel = liked ? '👍 Liked' : '👍 Like';
+    const commentLabel = comment ? 'Edit comment' : 'Add comment';
+    if (likeButton.textContent !== likeLabel) likeButton.textContent = likeLabel;
+    if (commentButton.textContent !== commentLabel) commentButton.textContent = commentLabel;
+    updateFeedbackSummary(extras, false, comment);
+  }
+
   function updateHideButton(container, id, suffix = '') {
     let button = container.querySelector(':scope > .vrc-hide-machine');
     if (!id) {
@@ -545,6 +678,7 @@
       if (id && getComputedStyle(panel).position === 'static') panel.style.position = 'relative';
       updateHideButton(panel, id);
     }
+    updateFeedbackSummary(card, id && readMachineFeedback(id, 'liked', false), id ? readMachineFeedback(id, 'comment', '') : '');
     return hidden;
   }
 
@@ -577,6 +711,7 @@
       details.after(extras);
     }
     updateHideButton(extras, machine, ' on Create');
+    updateInstanceFeedback(extras, machine);
 
     const output = extras.querySelector('.vrc-instance-costs');
     const badge = id && document.querySelector(`[data-testid="instance-price-badge-${id}"]`);
@@ -824,7 +959,7 @@
         if (target?.closest(OWN_UI)) return false;
         if (m.type === 'characterData') return true;
         if ([...m.removedNodes].some(n => n.nodeType === Node.ELEMENT_NODE &&
-          n.matches(`.vrc-hide-machine, ${SEARCH_CONTROLS}, .vrc-instance-extras`))) return true;
+          n.matches(`.vrc-hide-machine, ${SEARCH_CONTROLS}, .vrc-instance-extras, .vrc-machine-feedback`))) return true;
         return [...m.addedNodes, ...m.removedNodes].some(n =>
           n.nodeType === Node.TEXT_NODE || (n.nodeType === Node.ELEMENT_NODE &&
           !n.matches(OWN_UI)));
@@ -834,11 +969,20 @@
     observer.observe(document.body, { subtree:true, childList:true, characterData:true });
     window.addEventListener('resize', scheduleRender, { passive:true });
     window.addEventListener('popstate', scheduleRender);
+    // Userscript-only saves do not produce a browser storage event.
+    window.addEventListener('focus', syncMachineFeedback);
     window.addEventListener('storage', event => {
       if (event.key === HIDDEN_KEY) syncHiddenMachines();
+      if (event.key?.startsWith(FEEDBACK_KEY)) {
+        feedback.delete(event.key);
+        scheduleRender();
+      } else if (event.key === null) syncMachineFeedback();
     });
     window.addEventListener('pageshow', event => {
-      if (event.persisted) syncHiddenMachines();
+      if (event.persisted) {
+        syncMachineFeedback();
+        syncHiddenMachines();
+      }
     });
   }
   if (typeof GM_registerMenuCommand === 'function') {
