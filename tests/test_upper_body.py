@@ -43,7 +43,24 @@ class UpperBodyTests(unittest.TestCase):
             detections = [(self.box, self.points * 0.1), (self.box, self.points), (self.box, self.points)]
             with patch.object(body, 'detect_people', return_value=detections):
                 self.assertEqual(body.crop_image(None, path, source, target, args), 1)
-            self.assertEqual(list(target.rglob('*.png')), [target / 'nested/portrait.jpg_upper_body_0.png'])
+            output = target / 'nested/portrait.jpg_upper_body_0.jpg'
+            self.assertEqual(list(target.rglob('*.*')), [output])
+            with Image.open(output) as result:
+                self.assertEqual(result.format, 'JPEG')
+                self.assertEqual(result.size, (164, 240))
+
+    def test_transparent_input_is_flattened_on_white(self):
+        args = SimpleNamespace(min_conf=0.5, min_size=128, max_people=1, margin=0)
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            target = source / 'output'
+            path = source / 'portrait.png'
+            Image.new('RGBA', (300, 550), (0, 0, 0, 0)).save(path)
+            with patch.object(body, 'detect_people', return_value=[(self.box, self.points)]):
+                body.crop_image(None, path, source, target, args)
+            with Image.open(target / 'portrait.png_upper_body_0.jpg') as result:
+                self.assertEqual(result.format, 'JPEG')
+                self.assertEqual(result.getpixel((0, 0)), (255, 255, 255))
 
     def test_parallel_workers_reuse_private_networks_and_continue_after_error(self):
         import threading

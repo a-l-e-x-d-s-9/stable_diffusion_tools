@@ -109,12 +109,16 @@ def crop_image(net, path, source, target, args):
             rect = upper_body_box(image.size, box, points, args.margin)
             if not rect or min(rect[2] - rect[0], rect[3] - rect[1]) < args.min_size:
                 continue
-            output = target / path.relative_to(source).parent / f'{path.name}_upper_body_{saved}.png'
+            output = target / path.relative_to(source).parent / f'{path.name}_upper_body_{saved}.jpg'
             output.parent.mkdir(parents=True, exist_ok=True)
             crop = image.crop(rect)
-            if crop.mode == 'CMYK':
+            if 'A' in crop.getbands() or 'transparency' in crop.info:
+                rgba = crop.convert('RGBA')
+                crop = Image.new('RGB', rgba.size, 'white')
+                crop.paste(rgba, mask=rgba.getchannel('A'))
+            elif crop.mode != 'RGB':
                 crop = crop.convert('RGB')
-            crop.save(output)
+            crop.save(output, format='JPEG', quality=95, subsampling=0)
             saved += 1
             if saved == args.max_people:
                 break
