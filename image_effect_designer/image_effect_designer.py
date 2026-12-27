@@ -1,0 +1,867 @@
+#!/usr/bin/env python3
+"""PyQt6 folder browser and layer editor."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+import json
+from pathlib import Path
+import re
+import sys
+
+from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QStandardPaths, QSettings, QItemSelectionModel
+from PyQt6.QtGui import QImage, QPixmap, QIcon, QColor, QDesktopServices
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGridLayout,
+    QListWidget, QListWidgetItem, QLabel, QPushButton, QToolBar, QLineEdit,
+    QComboBox, QCheckBox, QSpinBox, QSlider, QScrollArea, QSplitter, QMenu,
+    QFileDialog, QMessageBox, QProgressBar, QSizePolicy
+)
+
+from color_picker import ColorPicker
+import effects as fx
+
+H = Qt.Orientation.Horizontal
+CHECKED = Qt.CheckState.Checked
+
+
+def button(text, action):
+    b = QPushButton(text)
+    b.clicked.connect(lambda: action())
+    return b
+
+
+def row(*widgets):
+    box = QWidget()
+    layout = QHBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    for widget in widgets:
+        layout.addWidget(widget)
+    return box
+
+
+def pixmap(image):
+    buf = image.tobytes('raw', 'RGBA')
+    return QPixmap.fromImage(QImage(buf, *image.size, QImage.Format.Format_RGBA8888))
+
+
+def preview(path, limit, layers):
+    im = fx.load(path, limit)
+    return im, fx.render(im, layers) if layers else im
+
+
+class Designer(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('Image Effect Designer')
+        self.resize(1450, 900)
+        self.setAcceptDrops(True)
+        self.effect = fx.new_effect()
+        self.history, self.future = [], []
+        self.clipboard = self.source = self.manual = self.batch = None
+        self.paths = []
+        self.config = Path(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppConfigLocation)) / 'recent.json'
+        self.settings = QSettings(str(self.config.with_name('preferences.ini')), QSettings.Format.IniFormat)
+        self.pattern_icons = {}
+        self.preview_rows = []
+        self.recent = []
+        if self.config.exists():
+            try:
+                data = json.loads(self.config.read_text('utf8'))
+                self.recent = [fx.validate(e) for e in data[:20]]
+            except Exception as exc:
+                self.statusBar().showMessage(f'Cannot read recent effects: {exc}')
+        self.pool = ThreadPoolExecutor(2)
+        self.thumbs = ThreadPoolExecutor(2)
+        self.writer = ThreadPoolExecutor(2)
+        self.jobs, self.icons = [], {}
+        self.refresh = QTimer(self, singleShot=True)
+        self.refresh.timeout.connect(self.start_preview)
+        self.autosave = QTimer(self, singleShot=True)
+        self.autosave.timeout.connect(self.remember)
+        self.merge = QTimer(self, singleShot=True)
+        self.merge_key = None
+        self.build()
+        self.rebuild(0)
+        self.poller = QTimer(self)
+        self.poller.timeout.connect(self.poll)
+        self.poller.start(40)
+
+    def build(self):
+        toolbar = QToolBar()
+        toolbar.setMovable(False)
+        self.addToolBar(toolbar)
+
+        def action(label, key, callback):
+            a = toolbar.addAction(label)
+            a.setShortcut(key)
+            a.triggered.connect(lambda: callback())
+            return a
+
+        action('Open folder', 'Ctrl+O', self.choose_folder)
+        toolbar.addSeparator()
+        action('New', 'Ctrl+N', lambda: self.replace(fx.new_effect()))
+        action('Import', 'Ctrl+I', self.import_file)
+        action('Save effect', 'Ctrl+S', self.save)
+        recent = QPushButton('Recent')
+        self.menu = QMenu(recent)
+        self.menu.aboutToShow.connect(self.populate)
+        recent.setMenu(self.menu)
+        toolbar.addWidget(recent)
+        toolbar.addSeparator()
+        self.undo = action('Undo', 'Ctrl+Z', lambda: self.travel(self.history, self.future))
+        self.redo = action('Redo', 'Ctrl+Y', lambda: self.travel(self.future, self.history))
+        self.redo.setShortcuts(['Ctrl+Y', 'Ctrl+Shift+Z'])
+        toolbar.addSeparator()
+        action('‹ Previous', 'PgUp', lambda: self.step(-1))
+        action('Next ›', 'PgDown', lambda: self.step(1))
+        self.triple = QCheckBox('3 images  ')
+        self.before = QCheckBox('Original  ')
+        for check in (self.triple, self.before):
+            toolbar.addWidget(check)
+        self.before.toggled.connect(self.schedule)
+        self.triple.toggled.connect(self.reset_previews)
+        self.triple.setToolTip('Ctrl-click to add or remove a preview. A fourth image replaces the oldest.')
+        self.before.setToolTip('Compare each original with its edited preview.')
+
+        main = QWidget()
+        self.setCentralWidget(main)
+        layout = QVBoxLayout(main)
+        self.name = QLineEdit()
+        self.name.textEdited.connect(self.rename)
+        self.name.setMaximumWidth(320)
+        self.target = QLineEdit()
+        self.target.setReadOnly(True)
+        self.target.setPlaceholderText('Open an image folder to set the automatic destination')
+        self.apply = button('Apply All', self.run_batch)
+        self.apply.setObjectName('apply')
+        layout.addWidget(row(QLabel('Effect'), self.name, button('Generate name', self.generate_name),
+                             QLabel('Output'), self.target,
+                             button('Browse…', self.destination), button('Auto', lambda: self.destination(True)),
+                             self.apply))
+        split = QSplitter(H)
+        layout.addWidget(split, 1)
+        self.browser = QListWidget()
+        self.browser.setViewMode(QListWidget.ViewMode.IconMode)
+        self.browser.setMovement(QListWidget.Movement.Static)
+        self.browser.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.browser.setIconSize(QSize(108, 100))
+        self.browser.setGridSize(QSize(122, 128))
+        self.browser.setUniformItemSizes(True)
+        self.browser.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.browser.currentRowChanged.connect(self.reset_previews)
+        self.browser.viewport().installEventFilter(self)
+        self.browser.itemDoubleClicked.connect(lambda i: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.paths[self.browser.row(i)]))))
+        split.addWidget(self.browser)
+        self.stage = QWidget()
+        self.stage.setObjectName('stage')
+        self.grid = QGridLayout(self.stage)
+        self.views = [self.make_view() for _ in range(3)]
+        self.originals = [self.make_view() for _ in range(3)]
+        self.grid.addWidget(self.views[0][0], 0, 0)
+        self.views[0][0].show()
+        self.views[0][1].setText('Open or drop an image folder')
+        self.layout_mode = None
+        split.addWidget(self.stage)
+        right = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(right)
+        stack = QWidget()
+        panel = QVBoxLayout(stack)
+        panel.setContentsMargins(0, 0, 0, 0)
+        self.count = QLabel()
+        self.kind = QComboBox()
+        self.kind.addItems(fx.KINDS)
+        panel.addWidget(row(self.count, self.kind, button('+ Add', self.add)))
+        self.list = QListWidget()
+        self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.list.setMinimumHeight(80)
+        self.list.currentRowChanged.connect(self.inspect)
+        self.list.itemChanged.connect(self.visibility)
+        self.list.model().rowsMoved.connect(self.moved)
+        panel.addWidget(self.list)
+        panel.addWidget(row(button('↑', lambda: self.move(-1)), button('↓', lambda: self.move(1)),
+                            button('Copy', self.copy), button('Paste', self.paste), button('Delete', self.delete)))
+        for key, callback in [('Ctrl+C', self.copy), ('Ctrl+V', self.paste), ('Delete', self.delete)]:
+            a = self.list.addAction(key)
+            a.setShortcut(key)
+            a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+            a.triggered.connect(callback)
+        right.addWidget(stack)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        right.addWidget(self.scroll)
+        right.setMinimumWidth(335)
+        right.setSizes([250, 530])
+        split.setSizes([260, 790, 370])
+        self.progress = QProgressBar()
+        self.stop = button('Cancel', self.cancel)
+        self.running = row(self.progress, self.stop)
+        self.statusBar().addPermanentWidget(self.running)
+        self.running.hide()
+        self.setStyleSheet("""
+            QMainWindow, QToolBar, QStatusBar, QWidget {background:#303033; color:#ececee}
+            QToolBar {spacing:6px; padding:5px}
+            QListWidget, QLineEdit, QComboBox, QSpinBox {background:#232326; padding:4px;
+                selection-background-color:#225d9e; border:1px solid #49494e; border-radius:3px}
+            QListWidget::item {padding:4px}
+            QListWidget::item:selected, QMenu::item:selected {background:#205993}
+            QWidget#stage, QWidget#stage QWidget {background:#18181b}
+            QPushButton, QToolButton {background:#424247; padding:5px 8px; border-radius:4px}
+            QPushButton:hover, QToolButton:hover {background:#51515a}
+            QPushButton#apply {background:#267553; font-weight:bold}
+            QToolButton:disabled {color:#85858a}
+            QSplitter::handle {background:#242426}
+            QSlider::sub-page:horizontal {background:#3275b9}
+            QSlider::groove:horizontal {height:5px; background:#171719}
+            QSlider::handle:horizontal {width:13px; margin:-5px 0; background:#eee; border-radius:6px}
+        """)
+
+    def make_view(self):
+        frame = QWidget(self.stage)
+        column = QVBoxLayout(frame)
+        column.setContentsMargins(0, 0, 0, 0)
+        picture, caption = QLabel(), QLabel()
+        for label in (picture, caption):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+        picture.setWordWrap(True)
+        picture.installEventFilter(self)
+        picture.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        column.addWidget(picture, 1)
+        column.addWidget(caption)
+        frame.hide()
+        return frame, picture, caption
+
+    def arrange_previews(self, n, compare):
+        if self.layout_mode == (n, compare):
+            return
+        self.layout_mode = (n, compare)
+        for frame, picture, caption in self.views + self.originals:
+            self.grid.removeWidget(frame)
+            frame.hide()
+            picture.original_pixmap = None
+            picture.clear()
+            caption.setToolTip('')
+            caption.clear()
+        for i in range(max(1, n)):
+            if compare:
+                self.grid.addWidget(self.originals[i][0], 0, i)
+                self.originals[i][0].show()
+            self.grid.addWidget(self.views[i][0], int(compare and n > 1),
+                                i + int(compare and n == 1))
+            self.views[i][0].show()
+
+    def reset_previews(self):
+        start = self.browser.currentRow()
+        count = min(len(self.paths), 3 if self.triple.isChecked() else 1)
+        self.preview_rows = [(start+i) % len(self.paths) for i in range(count)] if start >= 0 else []
+        self.schedule()
+
+    def toggle_preview(self, index):
+        if index in self.preview_rows:
+            self.preview_rows.remove(index)
+            if self.browser.currentRow() in self.preview_rows:
+                self.schedule()
+                return
+        else:
+            self.preview_rows = (self.preview_rows + [index])[-3:]
+        # Keep the sampler on a displayed image without resetting to consecutive rows.
+        if self.preview_rows:
+            self.browser.blockSignals(True)
+            self.browser.setCurrentRow(self.preview_rows[-1], QItemSelectionModel.SelectionFlag.NoUpdate)
+            self.browser.blockSignals(False)
+        self.schedule()
+
+    def choose_folder(self):
+        path = QFileDialog.getExistingDirectory(self, 'Open images', str(self.source or Path.home()))
+        if path:
+            self.open(Path(path))
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        path = event.mimeData().urls()[0].toLocalFile()
+        if path:
+            self.open(Path(path))
+            event.acceptProposedAction()
+
+    def open(self, path):
+        path = path.resolve()
+        folder = path.parent if path.is_file() else path
+        try:
+            paths = sorted((p for p in folder.iterdir() if not p.name.startswith('.')
+                            and p.suffix.lower() in fx.EXTENSIONS and p.is_file()),
+                           key=lambda p: p.name.casefold())
+        except OSError as exc:
+            QMessageBox.warning(self, 'Open folder', str(exc))
+            return
+        for job in self.icons:
+            job.cancel()
+        self.icons.clear()
+        self.source, self.paths, self.manual = folder, paths, None
+        self.setWindowTitle(f'Image Effect Designer  —  {folder}')
+        self.output()
+        self.preview_rows = []
+        self.browser.clear()
+        placeholder = QPixmap(108, 100)
+        placeholder.fill(QColor('#303033'))
+        icon = QIcon(placeholder)
+        for p in paths:
+            item = QListWidgetItem(icon, p.name)
+            item.setToolTip(p.name)
+            self.browser.addItem(item)
+        self.next_icon = 0
+        self.browser.setCurrentRow(paths.index(path) if path in paths else 0)
+        self.schedule()
+        self.statusBar().showMessage(f'{len(paths)} images in {folder}')
+
+    def destination(self, auto=False):
+        if auto:
+            self.manual = None
+        else:
+            path = QFileDialog.getExistingDirectory(self, 'Output folder', self.target.text())
+            if not path:
+                return
+            self.manual = Path(path)
+        self.output()
+
+    def output(self):
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', self.effect['name'].strip()) or 'Effect'
+        path = self.manual or (self.source and self.source.parent / f'{self.source.name}_{name}')
+        self.target.setText(str(path or ''))
+        self.target.end(False)
+        self.target.setToolTip(self.target.text())
+
+    def step(self, delta):
+        if self.paths:
+            self.browser.setCurrentRow((self.browser.currentRow()+delta) % len(self.paths))
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.MouseButtonPress and obj is self.browser.viewport()
+                and event.button() == Qt.MouseButton.LeftButton and self.triple.isChecked()):
+            index = self.browser.indexAt(event.pos()).row()
+            if index >= 0:
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    self.toggle_preview(index)
+                    return True
+                if index == self.browser.currentRow():
+                    self.reset_previews()
+        if event.type() == QEvent.Type.Resize and getattr(obj, 'original_pixmap', None):
+            self.fit(obj)
+        return super().eventFilter(obj, event)
+
+    def fit(self, label):
+        label.setPixmap(label.original_pixmap.scaled(label.size(),
+            Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+
+    def schedule(self):
+        for job, *_ in self.jobs:
+            job.cancel()
+        self.jobs.clear()
+        self.refresh.start(60)
+
+    def start_preview(self):
+        if self.jobs:
+            self.refresh.start(40)
+            return
+        n = len(self.preview_rows)
+        compare = self.before.isChecked() and n > 0
+        self.arrange_previews(n, compare)
+        self.browser.clearSelection()
+        if not n:
+            message = 'No images found' if self.source else 'Open or drop an image folder'
+            if self.paths:
+                message = 'Ctrl-click a thumbnail to add a preview'
+            self.views[0][1].setText(message)
+            return
+        for i, index in enumerate(self.preview_rows):
+            self.browser.selectionModel().select(self.browser.model().index(index, 0),
+                                                 QItemSelectionModel.SelectionFlag.Select)
+            path = self.paths[index]
+            views = [self.views[i], self.originals[i]] if compare else [self.views[i]]
+            for (_, label, caption), title in zip(views, ('Edited', 'Original')):
+                if caption.toolTip() != str(path):
+                    label.original_pixmap = None
+                    label.setText('Loading…')
+                caption.setToolTip(str(path))
+                prefix = title+'   ·   ' if compare else ''
+                caption.setText(f'{prefix}{index+1} / {len(self.paths)}    {path.name}')
+            job = self.pool.submit(preview, path, 1200 if n == 1 else 900, deepcopy(self.layers))
+            self.jobs.append((job, self.views[i][1], self.originals[i][1] if compare else None))
+
+    def poll(self):
+        for job in list(self.icons):
+            if job.done():
+                i = self.icons.pop(job)
+                try:
+                    self.browser.item(i).setIcon(QIcon(pixmap(job.result())))
+                except Exception as exc:
+                    self.browser.item(i).setToolTip(str(exc))
+        while len(self.icons) < 10 and getattr(self, 'next_icon', 0) < len(self.paths):
+            i = self.next_icon
+            self.icons[self.thumbs.submit(fx.load, self.paths[i], 108)] = i
+            self.next_icon += 1
+        for entry in self.jobs.copy():
+            job, label, original = entry
+            if job.done():
+                self.jobs.remove(entry)
+                try:
+                    source, result = job.result()
+                    if original is not None:
+                        original.original_pixmap = pixmap(source)
+                        self.fit(original)
+                    label.original_pixmap = pixmap(result)
+                    self.fit(label)
+                except Exception as exc:
+                    for view in (original, label):
+                        if view is not None:
+                            view.original_pixmap = None
+                            view.setText(str(exc))
+        if self.batch:
+            self.advance()
+
+    def checkpoint(self, key=None):
+        if key is None or key != self.merge_key or not self.merge.isActive():
+            self.history.append((deepcopy(self.effect), self.list.currentRow()))
+            self.history = self.history[-30:]
+        self.merge_key = key
+        self.merge.start(550)
+        self.future.clear()
+        self.undo.setEnabled(True)
+        self.redo.setEnabled(False)
+        self.autosave.start(1200)
+
+    def travel(self, source, dest):
+        if source:
+            dest.append((self.effect, self.list.currentRow()))
+            self.effect, index = source.pop()
+            self.merge.stop()
+            self.rebuild(index)
+            self.autosave.start(1200)
+
+    def generate_name(self):
+        if self.autosave.isActive():
+            self.remember()
+        base = fx.new_effect()['name']
+        used = {self.effect['name'], *(e['name'] for e in self.recent)}
+        name, suffix = base, 2
+        while name in used:
+            name = f'{base}_{suffix}'
+            suffix += 1
+        self.merge.stop()
+        self.rename(name)
+        self.merge.stop()
+        self.name.setText(name)
+
+    def rename(self, value):
+        self.checkpoint('name')
+        self.effect['name'] = value
+        self.output()
+
+    @property
+    def layers(self):
+        return self.effect['layers']
+
+    def title(self, index):
+        p = self.layers[index]
+        title = p['pattern'] if p['kind'] == 'Pattern' else p['kind']
+        return f"{p['name'] or title}   ·   {p['blend']}   ·   {p['opacity']}%"
+
+    def rebuild(self, index):
+        self.undo.setEnabled(bool(self.history))
+        self.redo.setEnabled(bool(self.future))
+        self.name.setText(self.effect['name'])
+        self.output()
+        self.count.setText(f'Layers  {len(self.layers)}/20')
+        self.list.blockSignals(True)
+        self.list.clear()
+        for i, p in enumerate(self.layers):
+            item = QListWidgetItem(self.title(i))
+            item.setCheckState(CHECKED if p['visible'] else Qt.CheckState.Unchecked)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+            self.list.addItem(item)
+        self.list.setCurrentRow(min(max(index, 0), len(self.layers)-1))
+        self.list.blockSignals(False)
+        self.inspect()
+        self.schedule()
+
+    def visibility(self, item):
+        index = self.list.row(item)
+        if index >= 0:
+            self.change(index, 'visible', item.checkState() == CHECKED)
+
+    def change(self, index, key, value):
+        if index < 0 or index >= len(self.layers) or self.layers[index][key] == value:
+            return
+        self.checkpoint((index, key) if key in fx.RANGES or key == 'name' else None)
+        self.layers[index][key] = value
+        self.list.item(index).setText(self.title(index))
+        if key in ('source', 'mask', 'path', 'kind', 'pattern'):
+            self.inspect()
+        if key == 'name':
+            return
+        if key in fx.RANGES:
+            if not self.refresh.isActive():
+                self.refresh.start(65)
+        else:
+            self.schedule()
+
+    def add(self):
+        p = fx.layer(self.kind.currentText())
+        if p['kind'] == 'Image':
+            p['path'] = self.pick_image()
+            if not p['path']:
+                return
+        self.insert(p)
+
+    def insert(self, p):
+        if len(self.layers) >= 20:
+            self.statusBar().showMessage('Layer limit reached (20)')
+            return
+        self.checkpoint()
+        i = max(0, self.list.currentRow())
+        self.layers.insert(i, p.copy())
+        self.rebuild(i)
+
+    def copy(self):
+        if self.list.currentRow() >= 0:
+            self.clipboard = self.layers[self.list.currentRow()].copy()
+            self.statusBar().showMessage('Layer copied', 2000)
+
+    def paste(self):
+        if self.clipboard:
+            self.insert(self.clipboard)
+
+    def delete(self):
+        i = self.list.currentRow()
+        if i >= 0:
+            self.checkpoint()
+            self.layers.pop(i)
+            self.rebuild(i)
+
+    def move(self, delta):
+        i = self.list.currentRow()
+        if i >= 0 and 0 <= i+delta < len(self.layers):
+            self.checkpoint()
+            self.layers.insert(i+delta, self.layers.pop(i))
+            self.rebuild(i+delta)
+
+    def moved(self, parent, first, last, target, dest):
+        self.checkpoint()
+        self.layers.insert(dest-int(dest > first), self.layers.pop(first))
+        QTimer.singleShot(0, self.inspect)
+        self.schedule()
+
+    def pick_image(self):
+        return QFileDialog.getOpenFileName(self, 'Custom image', str(self.source or Path.home()),
+            'Images ('+' '.join('*'+s for s in sorted(fx.EXTENSIONS))+');;All files (*)')[0]
+
+    def pattern_icon(self, style):
+        if style not in self.pattern_icons:
+            base = fx.Image.new('RGBA', (144, 72), '#252529')
+            width = 22 if style in ('Honeycomb', 'Triangle grid', 'Grid', 'Crosses') else 38
+            layer = dict(fx.layer('Pattern'), pattern=style, angle=0, spacing=200,
+                         width=width, opacity=100, color='#f5c282')
+            if style == 'Halftone':
+                base = fx.Image.linear_gradient('L').rotate(90).resize(base.size).convert('RGBA')
+                layer.update(width=90, color='#252529')
+            self.pattern_icons[style] = QIcon(pixmap(fx.render(base, [layer])))
+        return self.pattern_icons[style]
+
+    def inspect(self):
+        old = self.scroll.takeWidget()
+        if old:
+            old.deleteLater()
+        box = QWidget()
+        form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.scroll.setWidget(box)
+        index = self.list.currentRow()
+        if index < 0:
+            form.addRow(QLabel('Add a layer to start editing.'))
+            return
+        p = self.layers[index]
+
+        def edit(key, value):
+            self.change(index, key, value)
+
+        def choice(label, key, values):
+            combo = QComboBox()
+            combo.setObjectName(key)
+            if key == 'pattern':
+                combo.setIconSize(QSize(48, 24))
+                for style in values:
+                    combo.addItem(self.pattern_icon(style), style)
+            else:
+                combo.addItems(values)
+            combo.setCurrentText(p[key])
+
+            def selected(value):
+                edit(key, value)
+                # Some choices rebuild the inspector.
+                current = self.scroll.widget().findChild(QComboBox, key)
+                if current is not None:
+                    current.setFocus(Qt.FocusReason.OtherFocusReason)
+                    self.scroll.ensureWidgetVisible(current)
+
+            combo.currentTextChanged.connect(selected)
+            form.addRow(label, combo)
+
+        def slider(key, label=None):
+            bar, number = QSlider(H), QSpinBox()
+            for widget in (bar, number):
+                widget.setRange(*fx.RANGES[key])
+                widget.setValue(p[key])
+            number.setKeyboardTracking(False)
+            bar.valueChanged.connect(number.setValue)
+            bar.sliderPressed.connect(self.merge.stop)
+            bar.sliderReleased.connect(self.merge.stop)
+            number.valueChanged.connect(bar.setValue)
+            number.valueChanged.connect(lambda value: edit(key, value))
+            form.addRow(label or key.title(), row(bar, number))
+
+        def color(key, label):
+            swatch = QPushButton()
+
+            def update():
+                ink = 'black' if QColor(p[key]).lightness() > 140 else 'white'
+                swatch.setStyleSheet(f'background:{p[key]};color:{ink}')
+                swatch.setText(p[key].upper()+'   …')
+
+            def choose():
+                initial = p[key]
+                def sample():
+                    try:
+                        path = self.paths[self.browser.currentRow()]
+                        return fx.load(path)
+                    except Exception as exc:
+                        QMessageBox.warning(self, 'Cannot sample image', str(exc))
+
+                dialog = ColorPicker(QColor(initial), sample if self.preview_rows else None,
+                                     stylesheet=self.styleSheet())
+                dialog.setScreen(self.screen())
+                dialog.setWindowTitle(label)
+                dialog.adjustSize()
+                area = self.screen().availableGeometry()
+                dialog.move(min(area.right(), self.frameGeometry().right())-dialog.width()-12,
+                            max(area.top()+30, self.frameGeometry().center().y()-dialog.height()//2))
+
+                def show_color(value):
+                    p[key] = value.name()
+                    update()
+                    if not self.refresh.isActive():
+                        self.refresh.start(55)
+
+                dialog.currentColorChanged.connect(show_color)
+                if self.autosave.isActive():
+                    self.remember()
+                accepted = dialog.exec()
+                p[key] = initial
+                if accepted:
+                    edit(key, dialog.currentColor().name())
+                update()
+                self.schedule()
+                dialog.deleteLater()
+            update()
+            swatch.clicked.connect(choose)
+            form.addRow(label, swatch)
+
+        name = QLineEdit(p['name'])
+        name.setPlaceholderText(p['kind'])
+        name.textEdited.connect(lambda value: edit('name', value))
+        form.addRow('Layer', name)
+        choice('Effect', 'kind', fx.KINDS)
+        if p['kind'] == 'Pattern':
+            choice('Style', 'pattern', fx.PATTERNS)
+        choice('Input', 'source', fx.INPUTS)
+        if p['source'] == 'Custom image':
+            def browse():
+                path = self.pick_image()
+                if path:
+                    edit('path', path)
+            select = button((Path(p['path']).name or 'Choose image')[:24]+'…', browse)
+            select.setToolTip(p['path'])
+            form.addRow('File', select)
+        choice('Blend', 'blend', fx.BLENDS)
+        slider('opacity', 'Opacity %')
+        choice('Mask', 'mask', fx.MASKS)
+        if p['mask'] != 'All':
+            if p['mask'] == 'Near color':
+                color('sample', 'Match')
+            if p['mask'] in ('Near color', 'Saturated', 'Muted', 'Edges'):
+                slider('tolerance', 'Threshold %')
+            if p['mask'] == 'Luminance range':
+                slider('low', 'Low %')
+                slider('high', 'High %')
+            slider('feather', 'Feather %')
+        invert = QCheckBox('Invert mask')
+        invert.setChecked(p['invert'])
+        invert.toggled.connect(lambda value: edit('invert', value))
+        form.addRow('', invert)
+        kind = p['kind']
+        if kind == 'Adjust':
+            for key in ('brightness', 'contrast', 'saturation', 'hue', 'warmth'):
+                slider(key)
+        elif kind in ('Blur', 'Sharpen'):
+            slider('radius')
+        elif kind != 'Image':
+            color('color', 'Color')
+            if kind == 'Gradient':
+                color('second', 'End color')
+            if kind == 'Pattern':
+                slider('spacing')
+                if p['pattern'] != 'Checkerboard':
+                    slider('width', 'Width %')
+                if p['pattern'] != 'Rings':
+                    slider('angle', 'Angle °')
+            elif kind == 'Vignette':
+                slider('width', 'Start %')
+                if p['mask'] == 'All':
+                    slider('feather', 'Feather %')
+            elif kind == 'Gradient':
+                slider('angle', 'Angle °')
+
+    def remember(self):
+        self.autosave.stop()
+        e = self.effect
+        if not e['name'].strip():
+            return
+        self.recent = [deepcopy(e)] + [r for r in self.recent if r['name'] != e['name']][:19]
+        try:
+            self.config.parent.mkdir(parents=True, exist_ok=True)
+            fx.write_json(self.config, self.recent)
+        except OSError as exc:
+            self.statusBar().showMessage(f'Cannot save recent effects: {exc}')
+
+    def populate(self):
+        self.menu.clear()
+        if not self.recent:
+            self.menu.addAction('No recent effects').setEnabled(False)
+        for effect in self.recent:
+            self.menu.addAction(effect['name']).triggered.connect(
+                lambda checked, e=effect: self.replace(deepcopy(e)))
+
+    def replace(self, effect):
+        if self.autosave.isActive():
+            self.remember()
+        self.checkpoint()
+        self.effect = effect
+        self.rebuild(0)
+
+    def effect_folder(self):
+        folder = self.settings.value('effectFolder', '')
+        return folder if folder and Path(folder).is_dir() else ''
+
+    def remember_folder(self, path):
+        self.settings.setValue('effectFolder', str(Path(path).absolute().parent))
+        self.settings.sync()
+
+    def save(self):
+        path, _ = QFileDialog.getSaveFileName(self, 'Save effect',
+            str(Path(self.effect_folder()) / (Path(self.effect['name']).name+'.json')), 'Effects (*.json)')
+        if path:
+            try:
+                fx.write_json(Path(path), self.effect)
+                self.remember_folder(path)
+                self.remember()
+            except OSError as exc:
+                QMessageBox.warning(self, 'Save failed', str(exc))
+
+    def import_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Import effect', self.effect_folder(), 'Effects (*.json)')
+        if path:
+            try:
+                self.replace(fx.validate(json.loads(Path(path).read_text('utf8'))))
+                self.remember_folder(path)
+            except Exception as exc:
+                QMessageBox.warning(self, 'Import failed', str(exc))
+
+    def run_batch(self):
+        if not self.paths:
+            self.statusBar().showMessage('Open a folder with images first.')
+            return
+        try:
+            folder = Path(self.target.text()).resolve()
+            folder.mkdir(parents=True, exist_ok=True)
+            if folder.samefile(self.source):
+                raise ValueError('Choose an output folder different from the source.')
+            for p in self.layers:
+                if p['visible'] and p['opacity'] and p['source'] == 'Custom image':
+                    fx.load(p['path'], 32)
+        except Exception as exc:
+            QMessageBox.warning(self, 'Cannot start batch', str(exc))
+            return
+        self.remember()
+        self.batch = dict(folder=folder, paths=iter(self.paths), layers=deepcopy(self.layers),
+                          jobs={}, errors=[], saved=0, cancelled=False)
+        self.apply.setEnabled(False)
+        self.progress.setRange(0, len(self.paths))
+        self.progress.setValue(0)
+        self.running.show()
+        self.advance()
+
+    def cancel(self):
+        self.batch['cancelled'] = True
+        self.statusBar().showMessage('Finishing active files…')
+
+    def advance(self):
+        b = self.batch
+        jobs = b['jobs']
+        for job in list(jobs):
+            if job.done():
+                path = jobs.pop(job)
+                try:
+                    job.result()
+                    b['saved'] += 1
+                except Exception as exc:
+                    b['errors'].append(f'{path.name}: {exc}')
+                self.progress.setValue(self.progress.value()+1)
+        while not b['cancelled'] and len(jobs) < 2:
+            path = next(b['paths'], None)
+            if path is None:
+                break
+            jobs[self.writer.submit(fx.export, path, b['folder'], b['layers'])] = path
+        if not jobs:
+            self.batch = None
+            self.running.hide()
+            self.apply.setEnabled(True)
+            msg = ('Cancelled. ' if b['cancelled'] else '') + f"Saved {b['saved']} images to {b['folder']}"
+            self.statusBar().showMessage(msg)
+            if b['errors']:
+                QMessageBox.warning(self, f"{len(b['errors'])} files failed", msg+'\n'+'\n'.join(b['errors'][:12]))
+
+    def closeEvent(self, event):
+        if self.batch:
+            self.statusBar().showMessage('Wait for Apply All to finish or click Cancel before closing.')
+            event.ignore()
+            return
+        if self.autosave.isActive():
+            self.remember()
+        self.poller.stop()
+        self.refresh.stop()
+        for pool in (self.pool, self.thumbs, self.writer):
+            pool.shutdown(wait=False, cancel_futures=True)
+        event.accept()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('path', type=Path, nargs='?', help='Image folder or starting image')
+    args = parser.parse_args()
+    app = QApplication(sys.argv)
+    app.setApplicationName('ImageEffectDesigner')
+    app.setStyle('Fusion')
+    window = Designer()
+    if args.path:
+        window.open(args.path)
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,33 @@
+{
+  "name": "Apricot Light",
+  "layers": [
+    {
+      "kind": "Adjust",
+      "pattern": "Stripes",
+      "name": "Apricot warmth",
+      "visible": true,
+      "source": "Composite",
+      "path": "",
+      "mask": "All",
+      "invert": false,
+      "blend": "Normal",
+      "opacity": 100,
+      "color": "#ff9242",
+      "second": "#5154cc",
+      "sample": "#ff9242",
+      "brightness": 5,
+      "contrast": 7,
+      "saturation": -9,
+      "hue": 0,
+      "warmth": 21,
+      "radius": 8,
+      "spacing": 40,
+      "width": 30,
+      "angle": 45,
+      "low": 25,
+      "high": 75,
+      "tolerance": 25,
+      "feather": 15
+    }
+  ]
+}
