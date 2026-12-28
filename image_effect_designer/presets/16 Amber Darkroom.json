@@ -1,0 +1,31 @@
+{
+  "name": "Amber Darkroom",
+  "layers": [
+    {
+      "kind": "Film Grain",
+      "name": "Silver grain",
+      "opacity": 100,
+      "amount": 29,
+      "grain_size": 3,
+      "seed": 135
+    },
+    {
+      "kind": "Vignette",
+      "name": "Corner shade",
+      "opacity": 49,
+      "color": "#401500",
+      "width": 52,
+      "feather": 70,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Amber emulsion",
+      "opacity": 100,
+      "color": "#100908",
+      "second": "#a95b29",
+      "third": "#fff0bb",
+      "midpoint": 54
+    }
+  ]
+}

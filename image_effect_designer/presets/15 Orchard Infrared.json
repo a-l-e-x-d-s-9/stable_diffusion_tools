@@ -1,0 +1,48 @@
+{
+  "name": "Orchard Infrared",
+  "layers": [
+    {
+      "kind": "Film Grain",
+      "name": "Silver grain",
+      "opacity": 100,
+      "amount": 13,
+      "grain_size": 2,
+      "seed": 134
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 30,
+      "radius": 20,
+      "threshold": 55
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Pink haze",
+      "opacity": 32,
+      "color": "#291237",
+      "second": "#f899ae",
+      "third": "#fff5cd",
+      "midpoint": 50
+    },
+    {
+      "kind": "Selective Color",
+      "name": "Sky to lagoon",
+      "opacity": 100,
+      "color": "#608bd0",
+      "second": "#4aacc9",
+      "tolerance": 22,
+      "feather": 21
+    },
+    {
+      "kind": "Selective Color",
+      "name": "Green to raspberry",
+      "opacity": 100,
+      "color": "#638c42",
+      "second": "#db4371",
+      "tolerance": 29,
+      "feather": 30
+    }
+  ]
+}

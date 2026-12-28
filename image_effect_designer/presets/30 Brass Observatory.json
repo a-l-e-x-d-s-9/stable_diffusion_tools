@@ -1,0 +1,80 @@
+{
+  "name": "Brass Observatory",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Dust texture",
+      "opacity": 100,
+      "texture": "Dust",
+      "amount": 18,
+      "grain_size": 2,
+      "seed": 249
+    },
+    {
+      "kind": "Vignette",
+      "name": "Corner shade",
+      "opacity": 62,
+      "color": "#062026",
+      "width": 52,
+      "feather": 70,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 24,
+      "radius": 14,
+      "threshold": 63
+    },
+    {
+      "kind": "Pattern",
+      "name": "Crosses plate",
+      "opacity": 38,
+      "pattern": "Crosses",
+      "color": "#fff0b9",
+      "spacing": 76,
+      "width": 13,
+      "angle": 0,
+      "mask": "Borders",
+      "feather": 40
+    },
+    {
+      "kind": "Pattern",
+      "name": "Honeycomb plate",
+      "opacity": 43,
+      "pattern": "Honeycomb",
+      "color": "#e9ba66",
+      "spacing": 76,
+      "width": 8,
+      "angle": 0,
+      "mask": "Borders",
+      "feather": 56
+    },
+    {
+      "kind": "Fill",
+      "name": "Polished highlights",
+      "opacity": 44,
+      "color": "#ffdc83",
+      "blend": "Screen",
+      "mask": "Highlights",
+      "source": "Original"
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Patinated brass",
+      "opacity": 100,
+      "color": "#071b23",
+      "second": "#527564",
+      "third": "#ffd474",
+      "midpoint": 45
+    },
+    {
+      "kind": "RGB Curves",
+      "name": "Deepen shadows",
+      "opacity": 100,
+      "curve_master_1": -8,
+      "curve_master_3": 6
+    }
+  ]
+}

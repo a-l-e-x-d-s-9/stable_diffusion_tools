@@ -1,0 +1,52 @@
+{
+  "name": "Paprika Cutout",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Paper texture",
+      "opacity": 100,
+      "texture": "Paper",
+      "amount": 23,
+      "grain_size": 4,
+      "seed": 241
+    },
+    {
+      "kind": "Fill",
+      "name": "Key lines",
+      "opacity": 78,
+      "color": "#260e19",
+      "blend": "Multiply",
+      "source": "Original",
+      "mask": "Edges",
+      "tolerance": 16
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Paprika inks",
+      "opacity": 100,
+      "color": "#2a101d",
+      "second": "#ef4621",
+      "third": "#fff3ba",
+      "midpoint": 40
+    },
+    {
+      "kind": "Posterize",
+      "name": "Cut paper",
+      "opacity": 100,
+      "levels": 4
+    },
+    {
+      "kind": "Blur",
+      "name": "Smooth shapes",
+      "opacity": 100,
+      "radius": 3
+    },
+    {
+      "kind": "Adjust",
+      "name": "Simplify tones",
+      "opacity": 100,
+      "saturation": -100,
+      "contrast": 24
+    }
+  ]
+}

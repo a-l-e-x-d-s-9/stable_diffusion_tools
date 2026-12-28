@@ -1,0 +1,37 @@
+{
+  "name": "Rain on Slate",
+  "layers": [
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 32,
+      "radius": 12,
+      "threshold": 68
+    },
+    {
+      "kind": "Sharpen",
+      "name": "Rain detail",
+      "opacity": 52,
+      "radius": 3,
+      "mask": "Midtones"
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Slate wash",
+      "opacity": 52,
+      "color": "#0b1521",
+      "second": "#517385",
+      "third": "#e4faff",
+      "midpoint": 50
+    },
+    {
+      "kind": "Adjust",
+      "name": "Storm clouds",
+      "opacity": 100,
+      "saturation": -55,
+      "contrast": 17,
+      "brightness": -7
+    }
+  ]
+}

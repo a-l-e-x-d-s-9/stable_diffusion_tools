@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import photographic as photo
+import spatial_effects as spatial
 import numpy as np
 from PIL import Image, ImageColor, ImageEnhance, ImageFilter, ImageOps, PngImagePlugin
 
@@ -21,17 +22,18 @@ PATTERNS = LEGACY_PATTERNS + [
     'Staggered dots', 'Squares', 'Diamonds', 'Crosses', 'Waves', 'Chevrons',
     'Bricks', 'Honeycomb', 'Triangle grid', 'Spiral', 'Halftone', 'Dashes',
 ]
-KINDS = ['Adjust', 'Fill', 'Gradient', 'Vignette', 'Blur', 'Sharpen', 'Image', 'Pattern'] + photo.KINDS
+KINDS = ['Adjust', 'Fill', 'Gradient', 'Vignette', 'Blur', 'Sharpen', 'Image', 'Pattern'] + photo.KINDS + [
+    'Transform', 'Noise', 'Artifacts and Distortions']
 RANGES = dict(opacity=(0, 100), brightness=(-100, 100), contrast=(-100, 100),
               saturation=(-100, 200), hue=(-180, 180), warmth=(-100, 100),
               radius=(1, 100), spacing=(2, 200), width=(1, 99), angle=(-180, 180),
-              low=(0, 100), high=(0, 100), tolerance=(1, 100), feather=(0, 100), **photo.RANGES)
+              low=(0, 100), high=(0, 100), tolerance=(1, 100), feather=(0, 100), **photo.RANGES, **spatial.RANGES)
 
 
 def layer(kind='Adjust'):
     colors = {'Gradient Map': ('#142141', '#ac6268'), 'Selective Color': ('#dd4540', '#3c9cbb')}
     first, second = colors.get(kind, ('#000000' if kind == 'Vignette' else '#ff9242', '#5154cc'))
-    return dict(**photo.DEFAULTS, locked=False, kind=kind, pattern='Stripes', name='', visible=True, source='Custom image' if kind == 'Image' else 'Composite',
+    return dict(**photo.DEFAULTS, **spatial.DEFAULTS, locked=False, kind=kind, pattern='Stripes', name='', visible=True, source='Custom image' if kind == 'Image' else 'Composite',
                 path='', mask='All', invert=False, blend='Normal',
                 opacity=40 if kind in ['Pattern', 'Fill', 'Vignette', 'Gradient'] else 100,
                 color=first, second=second,
@@ -65,7 +67,8 @@ def validate(data):
             if key in ('color', 'second', 'third', 'sample') and not re.fullmatch('#[0-9a-fA-F]{6}', value):
                 raise ValueError('Expected #rrggbb')
             item[key] = value
-        for key, choices in dict(kind=KINDS, pattern=PATTERNS, source=INPUTS, blend=BLENDS, mask=MASKS, lut=photo.LUTS, texture=photo.TEXTURES).items():
+        for key, choices in dict(kind=KINDS, pattern=PATTERNS, source=INPUTS, blend=BLENDS, mask=MASKS, lut=photo.LUTS, texture=photo.TEXTURES,
+                                 **spatial.CHOICES).items():
             if item[key] not in choices:
                 raise ValueError(f'Unknown {key}')
         result.append(item)
@@ -184,6 +187,10 @@ def mask_for(a, p, radial):
 
 def paint(a, p, radial, x, y, unit):
     kind = p['kind']
+    if kind == 'Noise':
+        return clip(spatial.noise(a, p, unit)), 1.
+    if kind == 'Artifacts and Distortions':
+        return spatial.compression(a, p, unit), 1.
     if kind in photo.KINDS:
         palette = [rgb(p[key]) for key in ('color', 'second', 'third')]
         return clip(photo.transform(a, p, x, y, unit, palette, luminance(a))), 1.
@@ -290,7 +297,12 @@ def load(path, limit=None):
         return im.convert('RGBA')
 
 
-def render(im, layers):
+def uses_seed(p):
+    return p['kind'] in ('Noise', 'Film Grain', 'Texture Overlay') or (
+        p['kind'] == 'Artifacts and Distortions' and p['artifact'] in ('Block glitch', 'Scanline jitter'))
+
+
+def render(im, layers, *, preview_path=None):
     w, h = im.size
     x = (np.arange(w, dtype=np.float32)-(w-1)/2)[None, :]
     y = (np.arange(h, dtype=np.float32)-(h-1)/2)[:, None]
@@ -298,9 +310,21 @@ def render(im, layers):
         return np.hypot(x/(w/2), y/(h/2))
 
     base = original = pixels(im)
-    for p in reversed(layers):
+    unit = min(w, h)/1000
+    original_alpha = None
+    if 'A' in im.getbands() and any(spatial.moves_pixels(p) for p in layers):
+        channel = im.getchannel('A')
+        if channel.getextrema()[0] < 255:
+            original_alpha = np.asarray(channel, np.float32)/255
+    base_alpha = original_alpha
+    for index, p in enumerate(reversed(layers)):
         if not p['visible'] or not p['opacity']:
             continue
+        if p['random_seed'] and uses_seed(p):
+            # Keep previews steady while editing. For export, default_rng(None)
+            # draws new entropy for each layer without mutating shared settings.
+            seed = None if preview_path is None else hash((str(preview_path), index)) % (1 << 64)
+            p = dict(p, seed=seed)
         a = original if p['source'] == 'Original' else base
         alpha = 1.
         if p['source'] == 'Custom image':
@@ -309,12 +333,24 @@ def render(im, layers):
             custom = ImageOps.fit(load(p['path']), im.size, Image.Resampling.LANCZOS)
             a = pixels(custom)
             alpha = np.asarray(custom.getchannel('A'), np.float32)/255
-        b, coverage = paint(a, p, radial, x, y, min(w, h)/1000)
+        moved_alpha = None
+        if spatial.moves_pixels(p):
+            coverage = 1.
+            if p['source'] == 'Custom image':
+                b, alpha = spatial.move_pixels(a, alpha, p, unit)
+            else:
+                source_alpha = original_alpha if p['source'] == 'Original' else base_alpha
+                b, moved_alpha = spatial.move_pixels(a, source_alpha, p, unit)
+        else:
+            b, coverage = paint(a, p, radial, x, y, unit)
         weight = np.asarray(mask_for(a, p, radial)*coverage*alpha*(p['opacity']/100), np.float32)
+        if moved_alpha is not None:
+            base_alpha = base_alpha + (moved_alpha-base_alpha)*weight
+            weight = weight*moved_alpha/np.maximum(base_alpha, 1e-8)
         base = clip(base + weight[..., None]*(blend(base, b, p['blend'])-base))
     result = as_image(base)
     if 'A' in im.getbands():
-        result.putalpha(im.getchannel('A'))
+        result.putalpha(im.getchannel('A') if base_alpha is original_alpha else as_image(clip(base_alpha)))
     return result
 
 

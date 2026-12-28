@@ -1,0 +1,61 @@
+{
+  "name": "Moon Jelly",
+  "layers": [
+    {
+      "kind": "Vignette",
+      "name": "Corner shade",
+      "opacity": 38,
+      "color": "#181245",
+      "width": 52,
+      "feather": 70,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 43,
+      "radius": 19,
+      "threshold": 52
+    },
+    {
+      "kind": "Light Leaks",
+      "name": "Violet light",
+      "opacity": 100,
+      "color": "#ad43ff",
+      "angle": -112,
+      "amount": 35,
+      "width": 49
+    },
+    {
+      "kind": "Blur",
+      "name": "Floating haze",
+      "opacity": 28,
+      "radius": 17,
+      "blend": "Screen",
+      "mask": "Midtones"
+    },
+    {
+      "kind": "Pattern",
+      "name": "Rings plate",
+      "opacity": 32,
+      "pattern": "Rings",
+      "color": "#6fefff",
+      "spacing": 43,
+      "width": 9,
+      "angle": 0,
+      "mask": "Borders",
+      "feather": 60,
+      "blend": "Screen"
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Bioluminescence",
+      "opacity": 87,
+      "color": "#110c37",
+      "second": "#287795",
+      "third": "#b5fff6",
+      "midpoint": 50
+    }
+  ]
+}

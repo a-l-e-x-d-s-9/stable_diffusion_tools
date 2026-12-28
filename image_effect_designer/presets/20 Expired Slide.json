@@ -1,0 +1,64 @@
+{
+  "name": "Expired Slide",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Scratches texture",
+      "opacity": 100,
+      "texture": "Scratches",
+      "amount": 8,
+      "grain_size": 2,
+      "seed": 239
+    },
+    {
+      "kind": "Texture Overlay",
+      "name": "Dust texture",
+      "opacity": 100,
+      "texture": "Dust",
+      "amount": 29,
+      "grain_size": 2,
+      "seed": 239
+    },
+    {
+      "kind": "Film Grain",
+      "name": "Silver grain",
+      "opacity": 100,
+      "amount": 23,
+      "grain_size": 3,
+      "seed": 139
+    },
+    {
+      "kind": "Light Leaks",
+      "name": "Straw flare",
+      "opacity": 100,
+      "color": "#ffca54",
+      "angle": -136,
+      "amount": 27,
+      "width": 26
+    },
+    {
+      "kind": "Light Leaks",
+      "name": "Burnt left edge",
+      "opacity": 100,
+      "color": "#ff410d",
+      "angle": 171,
+      "amount": 58,
+      "width": 38
+    },
+    {
+      "kind": "RGB Curves",
+      "name": "Cross process",
+      "opacity": 100,
+      "curve_red_3": 8,
+      "curve_green_2": 4,
+      "curve_blue_0": 11,
+      "curve_blue_3": -9
+    },
+    {
+      "kind": "LUT",
+      "name": "Old stock",
+      "opacity": 85,
+      "lut": "Faded matte"
+    }
+  ]
+}

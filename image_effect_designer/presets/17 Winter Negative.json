@@ -1,0 +1,31 @@
+{
+  "name": "Winter Negative",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Dust texture",
+      "opacity": 100,
+      "texture": "Dust",
+      "amount": 23,
+      "grain_size": 2,
+      "seed": 236
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 22,
+      "radius": 12,
+      "threshold": 69
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Inverted silver",
+      "opacity": 100,
+      "color": "#fcffff",
+      "second": "#988acb",
+      "third": "#100e29",
+      "midpoint": 42
+    }
+  ]
+}

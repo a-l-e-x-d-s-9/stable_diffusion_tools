@@ -1,0 +1,60 @@
+{
+  "name": "Graphite Study",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Paper texture",
+      "opacity": 100,
+      "texture": "Paper",
+      "amount": 35,
+      "grain_size": 2,
+      "seed": 242
+    },
+    {
+      "kind": "Pattern",
+      "name": "Stripes plate",
+      "opacity": 33,
+      "pattern": "Stripes",
+      "color": "#47383a",
+      "spacing": 11,
+      "width": 19,
+      "angle": -34,
+      "source": "Original",
+      "mask": "Luminance range",
+      "low": 0,
+      "high": 48
+    },
+    {
+      "kind": "Pattern",
+      "name": "Stripes plate",
+      "opacity": 55,
+      "pattern": "Stripes",
+      "color": "#282025",
+      "spacing": 9,
+      "width": 22,
+      "angle": 33,
+      "source": "Original",
+      "mask": "Shadows"
+    },
+    {
+      "kind": "Fill",
+      "name": "Pencil outline",
+      "opacity": 88,
+      "color": "#221e20",
+      "blend": "Multiply",
+      "source": "Original",
+      "mask": "Edges",
+      "tolerance": 8,
+      "feather": 11
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Graphite values",
+      "opacity": 100,
+      "color": "#342f32",
+      "second": "#dbd4c7",
+      "third": "#fffdf3",
+      "midpoint": 46
+    }
+  ]
+}

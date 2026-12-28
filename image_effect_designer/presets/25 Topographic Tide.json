@@ -1,0 +1,53 @@
+{
+  "name": "Topographic Tide",
+  "layers": [
+    {
+      "kind": "Pattern",
+      "name": "Waves plate",
+      "opacity": 37,
+      "pattern": "Waves",
+      "color": "#08234d",
+      "spacing": 22,
+      "width": 16,
+      "angle": 0,
+      "mask": "Shadows"
+    },
+    {
+      "kind": "Fill",
+      "name": "Contour lines",
+      "opacity": 69,
+      "color": "#e3fff9",
+      "blend": "Screen",
+      "mask": "Edges",
+      "tolerance": 9,
+      "feather": 8
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Soundings",
+      "opacity": 100,
+      "color": "#061933",
+      "second": "#079b9b",
+      "third": "#f3f19e",
+      "midpoint": 57
+    },
+    {
+      "kind": "Posterize",
+      "name": "Elevation steps",
+      "opacity": 100,
+      "levels": 9
+    },
+    {
+      "kind": "Blur",
+      "name": "Soften elevation",
+      "opacity": 100,
+      "radius": 6
+    },
+    {
+      "kind": "Adjust",
+      "name": "Depth values",
+      "opacity": 100,
+      "saturation": -100
+    }
+  ]
+}

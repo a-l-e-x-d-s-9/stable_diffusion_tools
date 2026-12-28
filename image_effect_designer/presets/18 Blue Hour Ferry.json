@@ -1,0 +1,38 @@
+{
+  "name": "Blue Hour Ferry",
+  "layers": [
+    {
+      "kind": "Film Grain",
+      "name": "Silver grain",
+      "opacity": 100,
+      "amount": 14,
+      "grain_size": 2,
+      "seed": 137
+    },
+    {
+      "kind": "Light Leaks",
+      "name": "Harbor lamp",
+      "opacity": 100,
+      "color": "#ff8031",
+      "angle": 14,
+      "amount": 39,
+      "width": 43
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Marine blue",
+      "opacity": 74,
+      "color": "#090d30",
+      "second": "#365bac",
+      "third": "#ffc67b",
+      "midpoint": 56
+    },
+    {
+      "kind": "Adjust",
+      "name": "Underexpose",
+      "opacity": 100,
+      "brightness": -18,
+      "contrast": 10
+    }
+  ]
+}

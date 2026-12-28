@@ -1,0 +1,43 @@
+{
+  "name": "Indigo Weave",
+  "layers": [
+    {
+      "kind": "Vignette",
+      "name": "Corner shade",
+      "opacity": 28,
+      "color": "#261448",
+      "width": 52,
+      "feather": 70,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Texture Overlay",
+      "name": "Canvas texture",
+      "opacity": 100,
+      "texture": "Canvas",
+      "amount": 33,
+      "grain_size": 3,
+      "seed": 243
+    },
+    {
+      "kind": "Pattern",
+      "name": "Chevrons plate",
+      "opacity": 26,
+      "pattern": "Chevrons",
+      "color": "#fff0cd",
+      "spacing": 32,
+      "width": 25,
+      "angle": 0,
+      "mask": "Midtones"
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Dyed thread",
+      "opacity": 100,
+      "color": "#100d31",
+      "second": "#414a94",
+      "third": "#fff2d1",
+      "midpoint": 58
+    }
+  ]
+}

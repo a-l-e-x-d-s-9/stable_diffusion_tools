@@ -50,6 +50,7 @@ from color_picker import ColorPicker, remember_color
 from ui_controls import PreviewSampler, dropper_button, icon
 import effects as fx
 import photographic as photo
+import spatial_effects as spatial
 import recipes
 from generator_dialog import Generator
 from effect_library import EffectLibrary
@@ -95,7 +96,7 @@ def thumbnail(path):
 
 def preview(path, limit, layers):
     im = fx.load(path, limit)
-    return im, fx.render(im, layers) if layers else im
+    return im, fx.render(im, layers, preview_path=path) if layers else im
 
 
 class LibraryPicker(QComboBox):
@@ -105,14 +106,19 @@ class LibraryPicker(QComboBox):
         super().__init__()
         self.editor = editor
         self.entries = {}
-        self.setPlaceholderText('★ Favorites and effects')
+        self.active = -1
+        self.groups = {}
+        self.setAccessibleName('Favorites and effects')
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMaxVisibleItems(20)
         self.setStyleSheet('QComboBox {combobox-popup: 0;} QAbstractItemView::item {padding: 5px;}')
         self.activated.connect(self.choose)
 
     def populate(self):
+        previous = self.entries.get(self.active)
+        group_name = self.groups.get(self.active)
         self.clear()
+        self.groups = {}
         self.entries = {}
         for group, effects in self.editor.library.collections(self.editor.recent).items():
             self.addItem(f'{group}   ·   {len(effects)}')
@@ -122,24 +128,60 @@ class LibraryPicker(QComboBox):
             header.setForeground(QColor('#ffcd69' if group == 'Favorites' else '#a2d2ff'))
             for effect in effects:
                 prefix = '★  ' if group == 'Favorites' else '    '
-                self.entries[self.count()] = (effect, group != 'Recent')
+                self.groups[self.count()] = group
+                self.entries[self.count()] = effect
                 self.addItem(prefix + (effect['name'] or 'Untitled'))
                 self.setItemData(self.count()-1, f"{effect['name']} · {len(effect['layers'])} layers",
                                  Qt.ItemDataRole.ToolTipRole)
-        self.setCurrentIndex(-1)
+        self.sync(group_name)
+        if self.active == -1 and previous:
+            # Keep the source selected while editing a working copy.
+            self.sync(group_name, previous)
         self.view().setMinimumWidth(min(580, max(340, self.view().sizeHintForColumn(0)+36)))
         self.view().setTextElideMode(Qt.TextElideMode.ElideRight)
 
     def showPopup(self):
         self.populate()
         super().showPopup()
-        self.view().scrollToTop()
+
+    def select(self, index):
+        self.active = index
+        self.setCurrentIndex(index)
+        self.setToolTip(self.currentText().strip() or self.placeholderText())
+
+    def sync(self, group=None, effect=None):
+        self.setPlaceholderText(self.editor.effect['name'] or 'Untitled')
+        effect = effect or self.editor.effect
+        matches = [i for i, entry in self.entries.items() if entry == effect]
+        index = next((i for i in matches if self.groups[i] == group), None)
+        self.select(index if index is not None else matches[0] if matches else -1)
 
     def choose(self, index):
-        self.setCurrentIndex(-1)
-        if index in self.entries:
-            effect, saved = self.entries[index]
-            self.editor.replace(deepcopy(effect), saved=saved)
+        if index not in self.entries:
+            self.select(self.active)
+            return
+        effect = self.entries[index]
+        if self.editor.replace(deepcopy(effect)):
+            # Saving during the switch can rebuild the list.
+            if index in self.entries and self.entries[index] == effect:
+                self.select(index)
+            else:
+                self.sync()
+        else:
+            self.select(self.active)
+
+    def step(self, delta):
+        indices = list(self.entries)
+        if indices:
+            pos = indices.index(self.active) if self.active in indices else (-1 if delta > 0 else 0)
+            self.choose(indices[(pos + delta) % len(indices)])
+        self.setFocus()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) and not event.modifiers():
+            self.step(1 if event.key() == Qt.Key.Key_Down else -1)
+            return
+        super().keyPressEvent(event)
 
     def wheelEvent(self, event):
         event.ignore()
@@ -189,7 +231,7 @@ class Designer(QMainWindow):
     def build(self):
         toolbar = QToolBar()
         toolbar.setMovable(False)
-        self.addToolBar(toolbar)
+        self.toolbar = toolbar
 
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         toolbar.setIconSize(QSize(16, 16))
@@ -209,9 +251,9 @@ class Designer(QMainWindow):
         generator.setObjectName('addLayer')
         generator.setShortcut('Ctrl+G')
         toolbar.addWidget(generator)
-        action('New effect', 'Ctrl+N', lambda: self.replace(fx.new_effect()))
-        action('Load effect', 'Ctrl+I', self.import_file, 'import')
-        action('Save effect', 'Ctrl+S', self.save, 'save')
+        action('New', 'Ctrl+N', lambda: self.replace(fx.new_effect()))
+        action('Load', 'Ctrl+I', self.import_file, 'import')
+        action('Save', 'Ctrl+S', self.save, 'save')
         toolbar.addSeparator()
         self.undo = action('Undo', 'Ctrl+Z', lambda: self.travel(self.history, self.future), 'undo')
         self.redo = action('Redo', 'Ctrl+Y', lambda: self.travel(self.future, self.history), 'redo')
@@ -233,19 +275,27 @@ class Designer(QMainWindow):
         layout = QVBoxLayout(main)
         self.name = QLineEdit()
         self.name.textEdited.connect(self.rename)
-        self.name.setMaximumWidth(320)
+        self.name.setMinimumWidth(60)
         self.target = QLineEdit()
-        self.target.setReadOnly(True)
-        self.target.setPlaceholderText('Open an image folder to set the automatic destination')
+        self.target.textEdited.connect(self.edit_output)
+        self.target.editingFinished.connect(self.check_output)
+        self.target.setPlaceholderText('Automatic output folder')
         self.apply = button('Export all', self.run_batch, 'export', 'Apply the effect to every image in the folder and save PNG copies')
         self.apply.setObjectName('apply')
         self.apply.setEnabled(False)
         self.effect_label = QLabel('Effect')
-        layout.addWidget(row(self.effect_label, self.name, button('Generate name', self.generate_name, hint='Name this design from its colors and active layers'),
-                             QLabel('Output'), self.target,
-                             button('Choose folder…', self.destination),
-                             button('Auto path', lambda: self.destination(True), hint='Use the source folder name plus the effect name'),
-                             self.apply))
+        self.output_path = row(QLabel('Output'), self.target)
+        self.output_actions = row(
+            button('Choose folder…', self.destination),
+            button('Auto path', lambda: self.destination(True), hint='Use the source folder name plus the effect name'),
+            self.apply)
+        self.top = QGridLayout()
+        self.top.setColumnStretch(1, 1)
+        self.top.addWidget(toolbar, 0, 0)
+        self.top.addWidget(self.output_path, 0, 1)
+        self.top.addWidget(self.output_actions, 0, 2)
+        self.compact = False
+        layout.addLayout(self.top)
         split = QSplitter(H)
         layout.addWidget(split, 1)
         self.browser = QListWidget()
@@ -286,9 +336,17 @@ class Designer(QMainWindow):
         self.library_picker = LibraryPicker(self)
         browse = button('Browse…', lambda: self.generate_effects('All'), hint='Browse the effect library visually')
         browse.setFixedWidth(browse.sizeHint().width())
-        panel.addWidget(row(self.star, self.library_picker, browse))
+        self.library_picker.populate()
+        self.previous_effect = button('', lambda: self.library_picker.step(-1), 'up', 'Previous effect (↑)')
+        self.next_effect = button('', lambda: self.library_picker.step(1), 'down', 'Next effect (↓)')
+        for control in (self.previous_effect, self.next_effect):
+            control.setFixedWidth(28)
+            control.setStyleSheet('padding: 5px 2px')
+        panel.addWidget(row(self.star, self.library_picker, self.previous_effect, self.next_effect, browse))
         panel.addWidget(row(button('Variations', lambda: self.generate_effects('mutate'),
                          hint='Explore 12 variations of this design'), self.refine, self.combine))
+        panel.addWidget(row(self.effect_label, self.name, button(
+            'Generate name', self.generate_name, hint='Name this design from its colors and active layers')))
         self.count = QLabel()
         self.kind = QComboBox()
         self.kind.addItems(fx.KINDS)
@@ -321,7 +379,7 @@ class Designer(QMainWindow):
         self.scroll.setWidgetResizable(True)
         right.addWidget(self.scroll)
         right.setMinimumWidth(335)
-        right.setSizes([250, 530])
+        right.setSizes([290, 530])
         split.setSizes([260, 790, 370])
         self.progress = QProgressBar()
         self.stop = button('Stop export', self.cancel)
@@ -330,13 +388,14 @@ class Designer(QMainWindow):
         self.running.hide()
         self.setStyleSheet("""
             QMainWindow, QToolBar, QStatusBar, QWidget {background:#303033; color:#ececee}
-            QToolBar {spacing:6px; padding:5px}
+            QToolBar {spacing:3px; padding:2px}
             QListWidget, QLineEdit, QComboBox, QSpinBox {background:#232326; padding:4px;
                 selection-background-color:#225d9e; border:1px solid #49494e; border-radius:3px}
             QListWidget::item {padding:4px}
             QListWidget::item:selected, QMenu::item:selected {background:#205993}
             QWidget#stage, QWidget#stage QWidget {background:#18181b}
             QPushButton, QToolButton {background:#424247; padding:5px 8px; border-radius:4px}
+            QToolButton {padding:5px 4px}
             QPushButton:hover, QToolButton:hover {background:#51515a}
             QPushButton#apply {background:#267553; font-weight:bold}
             QPushButton#apply:hover {background:#328761}
@@ -353,6 +412,23 @@ class Designer(QMainWindow):
             QSlider::groove:horizontal {height:5px; background:#171719}
             QSlider::handle:horizontal {width:13px; margin:-5px 0; background:#eee; border-radius:6px}
         """)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.width() < self.toolbar.sizeHint().width() + self.output_actions.sizeHint().width() + 225
+        if compact != self.compact:
+            self.compact = compact
+            self.top.removeWidget(self.toolbar)
+            self.top.removeWidget(self.output_path)
+            self.top.removeWidget(self.output_actions)
+            if compact:
+                self.top.addWidget(self.toolbar, 0, 0, 1, 3)
+                self.top.addWidget(self.output_path, 1, 0, 1, 2)
+                self.top.addWidget(self.output_actions, 1, 2)
+            else:
+                self.top.addWidget(self.toolbar, 0, 0)
+                self.top.addWidget(self.output_path, 0, 1)
+                self.top.addWidget(self.output_actions, 0, 2)
 
     def make_view(self):
         frame = QWidget(self.stage)
@@ -375,13 +451,16 @@ class Designer(QMainWindow):
         if self.layout_mode == (n, compare):
             return
         self.layout_mode = (n, compare)
-        for frame, picture, caption in self.views + self.originals:
+        for view in self.views + self.originals:
+            frame, picture, caption = view
             self.grid.removeWidget(frame)
             frame.hide()
             picture.original_pixmap = None
             picture.clear()
             caption.setToolTip('')
             caption.clear()
+            color = '#96d4ff' if view in self.views else '#ececee'
+            caption.setStyleSheet(f'color: {color}; font-weight: bold; padding: 2px' if compare else '')
         for i in range(max(1, n)):
             if compare:
                 self.grid.addWidget(self.originals[i][0], 0, i)
@@ -465,9 +544,34 @@ class Designer(QMainWindow):
             self.manual = Path(path)
         self.output()
 
+    def edit_output(self, text):
+        self.manual = text
+        self.target.setToolTip(text)
+
+    def output_folder(self):
+        text = self.target.text().strip()
+        if not text:
+            raise ValueError('Enter an output folder or choose Auto path.')
+        folder = Path(text).expanduser()
+        if not folder.is_absolute() and self.source:
+            folder = self.source.parent / folder
+        if not folder.parent.is_dir():
+            raise ValueError(f'Parent folder does not exist or is not a directory: {folder.parent}')
+        if folder.exists() and not folder.is_dir():
+            raise ValueError(f'Output path is a file: {folder}')
+        return folder
+
+    def check_output(self):
+        try:
+            path = self.output_folder()
+        except (ValueError, OSError, RuntimeError) as exc:
+            self.statusBar().showMessage(str(exc))
+        else:
+            self.statusBar().showMessage(f'Output folder: {path}', 5000)
+
     def output(self):
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', self.effect['name'].strip()) or 'Effect'
-        path = self.manual or (self.source and self.source.parent / f'{self.source.name}_{name}')
+        path = self.manual if self.manual is not None else (self.source and self.source.parent / f'{self.source.name}_{name}')
         self.target.setText(str(path or ''))
         self.target.end(False)
         self.target.setToolTip(self.target.text())
@@ -519,13 +623,12 @@ class Designer(QMainWindow):
                                                  QItemSelectionModel.SelectionFlag.Select)
             path = self.paths[index]
             views = [self.views[i], self.originals[i]] if compare else [self.views[i]]
-            for (_, label, caption), title in zip(views, ('Edited', 'Original')):
+            for (_, label, caption), title in zip(views, ('With effect', 'Original')):
                 if caption.toolTip() != str(path):
                     label.original_pixmap = None
                     label.setText('Loading…')
                 caption.setToolTip(str(path))
-                prefix = title+'   ·   ' if compare else ''
-                caption.setText(f'{prefix}{index+1} / {len(self.paths)}    {path.name}')
+                caption.setText(title if compare else f'{index+1} / {len(self.paths)}    {path.name}')
             job = self.pool.submit(preview, path, 1200 if n == 1 else 900, deepcopy(self.layers))
             self.jobs.append((job, self.views[i][1], self.originals[i][1] if compare else None))
 
@@ -548,6 +651,13 @@ class Designer(QMainWindow):
                 try:
                     source, result = job.result()
                     if original is not None:
+                        if self.layout_mode == (1, True):
+                            position = (1, 0) if source.width > source.height else (0, 1)
+                            if self.grid.itemAtPosition(*position) is None:
+                                frame = self.views[0][0]
+                                self.grid.removeWidget(frame)
+                                self.grid.addWidget(frame, *position)
+                                self.grid.activate()
                         original.original_pixmap = pixmap(source)
                         self.fit(original)
                     label.original_pixmap = pixmap(result)
@@ -575,6 +685,7 @@ class Designer(QMainWindow):
         if source:
             dest.append((self.effect, self.list.currentRow()))
             self.effect, index = source.pop()
+            self.library_picker.sync()
             self.merge.stop()
             self.rebuild(index)
             self.autosave.start(1200)
@@ -585,10 +696,11 @@ class Designer(QMainWindow):
             return
         gallery = Generator(self, mode)
         if gallery.exec():
-            stored = any(gallery.result_effect in items for name, items in
-                         self.library.collections([]).items() if name != 'Recent')
+            stored = any(gallery.result_effect in items for items in
+                         self.library.collections(self.recent).values())
             self.replace(gallery.result_effect, saved=stored, confirmed=True)
         self.update_star()
+        self.library_picker.populate()
         gallery.deleteLater()
 
     def generate_name(self):
@@ -609,6 +721,8 @@ class Designer(QMainWindow):
     def rename(self, value):
         self.checkpoint('name')
         self.effect['name'] = value
+        if self.library_picker.active == -1:
+            self.library_picker.sync()
         self.update_star()
         self.output()
 
@@ -618,7 +732,8 @@ class Designer(QMainWindow):
 
     def title(self, index):
         p = self.layers[index]
-        title = p['pattern'] if p['kind'] == 'Pattern' else p['kind']
+        style = {'Pattern': 'pattern', 'Noise': 'noise', 'Artifacts and Distortions': 'artifact'}
+        title = p[style.get(p['kind'], 'kind')]
         if p['locked']:
             title = '[Locked] ' + (p['name'] or title)
         else:
@@ -656,7 +771,7 @@ class Designer(QMainWindow):
         self.layers[index][key] = value
         self.update_star()
         self.list.item(index).setText(self.title(index))
-        if key in ('source', 'mask', 'path', 'kind', 'pattern', 'lut', 'cube'):
+        if key in ('source', 'mask', 'path', 'kind', 'pattern', 'lut', 'cube', 'artifact'):
             self.inspect()
         if key == 'name':
             return
@@ -791,7 +906,9 @@ class Designer(QMainWindow):
             bar.sliderReleased.connect(self.merge.stop)
             number.valueChanged.connect(bar.setValue)
             number.valueChanged.connect(lambda value: edit(key, value))
-            form.addRow(label or key.title(), row(bar, number))
+            controls = row(bar, number)
+            form.addRow(label or key.title(), controls)
+            return controls
 
         def sample_preview():
             labels = [picture for _, picture, _ in self.views + self.originals
@@ -870,6 +987,10 @@ class Designer(QMainWindow):
         choice('Effect', 'kind', fx.KINDS)
         if p['kind'] == 'Pattern':
             choice('Style', 'pattern', fx.PATTERNS)
+        elif p['kind'] == 'Noise':
+            choice('Style', 'noise', spatial.NOISE)
+        elif p['kind'] == 'Artifacts and Distortions':
+            choice('Style', 'artifact', spatial.ARTIFACTS)
         choice('Input', 'source', fx.INPUTS)
         if p['source'] == 'Custom image':
             def browse():
@@ -932,12 +1053,33 @@ class Designer(QMainWindow):
                         except Exception as exc:
                             QMessageBox.warning(self, 'Load LUT', str(exc))
                 form.addRow('File', button((Path(p['cube']).name or 'Choose LUT')[:24]+'…', choose_cube))
-        elif kind in ('Film Grain', 'Texture Overlay'):
+        elif kind == 'Transform':
+            flips = []
+            for key, label in [('flip_x', 'Horizontal'), ('flip_y', 'Vertical')]:
+                check = QCheckBox(label)
+                check.setObjectName(key)
+                check.setChecked(p[key])
+                check.toggled.connect(lambda checked, field=key: edit(field, checked))
+                flips.append(check)
+            form.addRow('Flip', row(*flips))
+            slider('rotation', 'Rotate °')
+            slider('offset_x', 'Offset X %')
+            slider('offset_y', 'Offset Y %')
+            choice('Edges', 'edge', spatial.EDGES)
+        elif kind == 'Artifacts and Distortions':
+            mode = p['artifact']
+            if mode == 'JPEG compression':
+                slider('quality', 'JPEG quality')
+            if mode not in ('JPEG compression', 'Swirl', 'Lens distortion'):
+                slider('scale', 'Size')
+            if mode in spatial.DISTORTIONS:
+                slider('distortion', 'Strength %')
+                choice('Edges', 'edge', spatial.EDGES)
+        elif kind in ('Noise', 'Film Grain', 'Texture Overlay'):
             if kind == 'Texture Overlay':
                 choice('Texture', 'texture', photo.TEXTURES)
             slider('amount')
             slider('grain_size', 'Size')
-            slider('seed')
         elif kind == 'Posterize':
             slider('levels')
         elif kind in ('Bloom', 'Edge Glow', 'Light Leaks', 'Chromatic Aberration'):
@@ -968,6 +1110,17 @@ class Designer(QMainWindow):
             elif kind == 'Gradient':
                 slider('angle', 'Angle °')
 
+        if fx.uses_seed(p):
+            fixed = slider('seed')
+            randomize = QCheckBox('Random seed per image')
+            randomize.setObjectName('random_seed')
+            randomize.setToolTip('Each exported image gets a fresh seed. Previews stay steady while editing.')
+            randomize.setChecked(p['random_seed'])
+            fixed.setDisabled(p['random_seed'])
+            randomize.toggled.connect(fixed.setDisabled)
+            randomize.toggled.connect(lambda checked: edit('random_seed', checked))
+            form.addRow('', randomize)
+
     def remember(self):
         self.autosave.stop()
         e = self.effect
@@ -987,6 +1140,7 @@ class Designer(QMainWindow):
     def favorite(self):
         try:
             self.library.toggle(self.effect)
+            self.library_picker.populate()
             self.update_star()
         except OSError as exc:
             QMessageBox.warning(self, 'Save favorites', str(exc))
@@ -1011,6 +1165,7 @@ class Designer(QMainWindow):
         self.remember_folder(path)
         try:
             self.library.remember(path, effect)
+            self.library_picker.populate()
         except OSError as exc:
             self.statusBar().showMessage(f'Cannot update the effect library: {exc}')
 
@@ -1023,6 +1178,7 @@ class Designer(QMainWindow):
             self.remember()
         self.checkpoint()
         self.effect = effect
+        self.library_picker.sync()
         self.clean_effect = deepcopy(effect) if saved else None
         self.rebuild(0)
         return True
@@ -1065,7 +1221,7 @@ class Designer(QMainWindow):
             self.statusBar().showMessage('Open a folder with images first.')
             return
         try:
-            self.batch = batch_export.Batch(self.paths, Path(self.target.text()), self.layers)
+            self.batch = batch_export.Batch(self.paths, self.output_folder(), self.layers)
         except Exception as exc:
             QMessageBox.warning(self, 'Cannot start batch', str(exc))
             return

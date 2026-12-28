@@ -1,0 +1,55 @@
+{
+  "name": "Solar Flare",
+  "layers": [
+    {
+      "kind": "Film Grain",
+      "name": "Silver grain",
+      "opacity": 100,
+      "amount": 16,
+      "grain_size": 2,
+      "seed": 147
+    },
+    {
+      "kind": "Light Leaks",
+      "name": "Sun on the horizon",
+      "opacity": 100,
+      "color": "#ff8915",
+      "angle": -24,
+      "amount": 45,
+      "width": 48
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 52,
+      "radius": 33,
+      "threshold": 55
+    },
+    {
+      "kind": "Edge Glow",
+      "name": "Ember lines",
+      "opacity": 100,
+      "color": "#ff4106",
+      "amount": 54,
+      "threshold": 17,
+      "radius": 7
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Hot iron",
+      "opacity": 100,
+      "color": "#0d0311",
+      "second": "#b71b05",
+      "third": "#fff79a",
+      "midpoint": 53
+    },
+    {
+      "kind": "Adjust",
+      "name": "Dense shadows",
+      "opacity": 100,
+      "contrast": 23,
+      "brightness": -12
+    }
+  ]
+}

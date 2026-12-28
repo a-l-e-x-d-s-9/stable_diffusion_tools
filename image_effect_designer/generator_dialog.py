@@ -362,7 +362,8 @@ class Generator(QDialog):
                 self.status.setText(str(exc))
                 return
         layers = [] if self.compare.isChecked() else self.effects[self.zoom_index]['layers']
-        self.large_job = self.pool.submit(fx.render, self.large_source, layers)
+        self.large_job = self.pool.submit(fx.render, self.large_source, layers,
+                                          preview_path=self.paths[self.images.currentIndex()])
 
 
     def browse_source(self):
@@ -656,7 +657,8 @@ class Generator(QDialog):
             card.image.setText('Rendering…' if self.source else 'Choose a photo with Preview…')
             if self.source:
                 layers = [] if self.compare.isChecked() else effect['layers']
-                job = self.pool.submit(fx.render, self.source, layers)
+                job = self.pool.submit(fx.render, self.source, layers,
+                                       preview_path=self.paths[self.images.currentIndex()])
                 self.jobs[job] = card
 
     def poll(self):

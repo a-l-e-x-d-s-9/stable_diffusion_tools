@@ -20,8 +20,11 @@ You can pass a folder or a single image as the last argument. On Linux,
 ## Effect library and design shortcuts
 
 Use the **★ Favorites and effects** dropdown above the layer controls to switch
-designs. Favorites come first, followed by presets, saved and loaded files,
-then recent designs. **Browse…** opens a visual gallery. JSON files added to
+designs. The dropdown shows the selected effect. Use the adjacent arrows or
+focus the dropdown and press ↑ or ↓ to cycle through effects across sections.
+Favorites come first, followed by presets, saved and loaded files,
+then recent designs. Browsing a recent design only prompts for a save if
+you edit it. **Browse…** opens a visual gallery. JSON files added to
 `presets/` appear the next time you open the list. Saving or loading through
 either window remembers a snapshot by file path across restarts.
 
@@ -109,6 +112,32 @@ approximated with stripes. This cannot recover the original editing recipe.
 | Light Leaks | Set the color, angle and spread of light entering at the edge. |
 | Texture Overlay | Choose paper, dust, scratches or canvas. Use an Image layer for your own texture. |
 
+### Transform, noise and artifacts
+
+- **Transform** flips horizontally or vertically, rotates clockwise around the
+  center, then offsets the image. Positive X moves right and positive Y moves
+  down, as percentages of width and height. The canvas stays the same size.
+  **Wrap** repeats the opposite edge, **Mirror** reflects it and **Clamp**
+  extends the last pixel. Transparency moves with the image.
+- **Noise** offers Gaussian, color Gaussian, uniform, speckle, salt and pepper,
+  horizontal bands and clouds. Adjust amount and grain size. Change the seed
+  to get another pattern, or keep it for repeatable results at the same size.
+- **Artifacts and Distortions** includes JPEG compression, pixelation, chroma
+  bleed, block glitch, scanline jitter, wave, ripple, swirl and lens distortion.
+  Lower JPEG quality for stronger artifacts. The layer compresses and decodes
+  in memory, so exports still use PNG. JPEG blocks can look different at
+  preview resolution. Signed distortion strength reverses the direction.
+
+Enable **Random seed per image** on Noise, Film Grain, Texture Overlay,
+Block glitch or Scanline jitter to give each exported image a fresh pattern.
+This also applies to headless exports. Previews stay steady for the same
+image while editing. Exporting again produces a new pattern. Clear the
+checkbox to reuse the original numeric seed. This setting is saved per layer
+and is independent of the seed used to generate effect recipes.
+
+Use **Opacity** to mix any of these effects with the image underneath. Try a
+horizontal flip at 50% for symmetry, or apply noise to shadows only.
+
 ## Headless export
 
 Run from the repository root with a saved JSON effect. This mode needs only
@@ -138,9 +167,10 @@ for an interrupted batch. A damaged image does not stop the rest of the batch.
 
 ## Preset gallery
 
-Open an image folder, press **Ctrl+I**, and choose a JSON file from
-[presets](presets/). The files run from one layer to ten. Each row below
-shows the same portrait with five different effects.
+Open an image folder and select a design under **Presets** in the effect
+dropdown. You can also press **Ctrl+I** to load a JSON file from
+[presets](presets/). The first ten presets use one to ten layers.
+Each row below shows the same portrait with five different effects.
 
 | [Apricot Light](presets/01%20Apricot%20Light.json) | [Silver Street](presets/02%20Silver%20Street.json) | [Tidal Glass](presets/03%20Tidal%20Glass.json) | [Rosewater](presets/04%20Rosewater.json) | [Red Thread](presets/05%20Red%20Thread.json) |
 | :---: | :---: | :---: | :---: | :---: |
@@ -159,6 +189,31 @@ three previews.
 
 ![Three Comic Press previews with the eight layers and blend controls on the right](../readme_files/image_effect_designer/editor.jpg)
 
+### Presets 11–30
+
+| Preset | Layers | Look |
+| --- | ---: | --- |
+| [11 Pearl Window](presets/11%20Pearl%20Window.json) | 2 | Soft ivory highlights and gently lifted shadows. |
+| [12 Juniper Trail](presets/12%20Juniper%20Trail.json) | 3 | Muted forest greens with cool shade and warm sun. |
+| [13 Honey on Linen](presets/13%20Honey%20on%20Linen.json) | 4 | Warm matte portrait with fine paper fibers. |
+| [14 Rain on Slate](presets/14%20Rain%20on%20Slate.json) | 4 | Steel shadows and crisp wet reflections. |
+| [15 Orchard Infrared](presets/15%20Orchard%20Infrared.json) | 5 | False-color foliage against a pastel blue sky. |
+| [16 Amber Darkroom](presets/16%20Amber%20Darkroom.json) | 3 | Deep black and amber split toning with a tight vignette. |
+| [17 Winter Negative](presets/17%20Winter%20Negative.json) | 3 | Reversed silver tones with a cold violet cast. |
+| [18 Blue Hour Ferry](presets/18%20Blue%20Hour%20Ferry.json) | 4 | Indigo twilight with a warm light entering from the right. |
+| [19 Velvet Theatre](presets/19%20Velvet%20Theatre.json) | 5 | Crimson shadows and softly lit skin. |
+| [20 Expired Slide](presets/20%20Expired%20Slide.json) | 7 | Faded film with orange edge leaks and aged emulsion. |
+| [21 Mint Risograph](presets/21%20Mint%20Risograph.json) | 6 | Two inks with a slight registration shift and dotted shadows. |
+| [22 Paprika Cutout](presets/22%20Paprika%20Cutout.json) | 6 | Bold red, ochre and cream shapes with crisp dark outlines. |
+| [23 Graphite Study](presets/23%20Graphite%20Study.json) | 5 | Pencil contours over pale paper with crosshatched shadows. |
+| [24 Indigo Weave](presets/24%20Indigo%20Weave.json) | 4 | Deep indigo and flax with woven highlights. |
+| [25 Topographic Tide](presets/25%20Topographic%20Tide.json) | 6 | Turquoise contour bands with fine wave lines. |
+| [26 Arcade Signal](presets/26%20Arcade%20Signal.json) | 6 | A curved-screen look with scan lines and RGB fringes. |
+| [27 Ultraviolet Wire](presets/27%20Ultraviolet%20Wire.json) | 4 | Violet silhouettes traced with bright cyan edges. |
+| [28 Solar Flare](presets/28%20Solar%20Flare.json) | 6 | Fiery yellow cores and red halos fading to near black. |
+| [29 Moon Jelly](presets/29%20Moon%20Jelly.json) | 6 | Translucent aqua highlights with concentric rings and lilac haze. |
+| [30 Brass Observatory](presets/30%20Brass%20Observatory.json) | 8 | Antique brass on dark green with a geometric border. |
+
 ## Designing an effect
 
 1. Open or drop a folder. The browser lists supported, non-hidden images directly
@@ -168,7 +223,10 @@ three previews.
    a thumbnail to add or remove it. Removing images leaves the other previews
    in order without filling empty slots. Adding a fourth drops the oldest.
    A plain click returns to consecutive images.
-   **Compare originals** shows the source beside one edit or above each of several edits.
+   **Compare originals** places the original above the edit for landscape
+   images and multiple previews. A single portrait or square image appears
+   side by side with its edit. Captions show **Original** and **With effect**.
+   Hover over a caption to see the file path.
    Export all still processes the entire folder.
 3. Start with the Adjust layer or pick a type and click **Add layer**. For example,
    try a Fill with a warm orange, Soft light, 35% opacity and the Midtones mask.
@@ -228,8 +286,10 @@ side. Reduced previews can differ slightly for fine details and edge masks.
 preserving source transparency and PNG text such as generation parameters.
 Animated or multipage inputs use the first frame. Format support depends on
 Pillow and its installed codecs. The default sibling folder is
-`<source>_<effect name>`. **Choose folder…** selects another directory and **Auto path** restores
-the default. Existing files get numbered alternatives. **Stop export** lets active
+`<source>_<effect name>`. Type into **Output** or use **Choose folder…**.
+A name like `Prints` creates a sibling of the source folder. For a full path,
+the parent directory must already exist. **Export all** creates the final
+folder. **Auto path** restores the default. Existing files get numbered alternatives. **Stop export** lets active
 files finish. Large full-resolution images can require substantial RAM.
 
 Run tests with `python -m unittest -v` from this directory in the same environment.

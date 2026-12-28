@@ -99,6 +99,10 @@ def describe(layers):
             colors.append(color_name(fx.rgb(p['color'])))
         if kind == 'Pattern':
             motifs.insert(0, p['pattern'])
+        elif kind == 'Artifacts and Distortions':
+            motifs.append(p['artifact'])
+        elif kind == 'Noise':
+            motifs.append(p['noise']+' Noise')
         elif kind == 'Texture Overlay':
             motifs.append(p['texture'])
         elif kind == 'LUT':
@@ -265,8 +269,19 @@ def vary(seed, parents, creativity=55, refine=False, locks=()):
                 item['pattern'] = rng.choice(fx.PATTERNS)
         if kind in ('Blur', 'Sharpen', 'Bloom', 'Edge Glow'):
             fields['radius'] = 12
-        if kind in ('Bloom', 'Film Grain', 'Edge Glow', 'Light Leaks', 'Texture Overlay', 'Chromatic Aberration'):
+        if kind in ('Bloom', 'Film Grain', 'Edge Glow', 'Light Leaks', 'Texture Overlay', 'Chromatic Aberration', 'Noise'):
             fields['amount'] = 25
+        if kind == 'Noise':
+            fields['grain_size'] = 4
+        if kind == 'Transform':
+            fields.update(rotation=12, offset_x=6, offset_y=6)
+        if kind == 'Artifacts and Distortions':
+            if item['artifact'] == 'JPEG compression':
+                fields['quality'] = 15
+            elif item['artifact'] in ('Pixelation', 'Chroma bleed'):
+                fields['scale'] = 12
+            else:
+                fields['distortion'] = 22
         if kind in ('Gradient', 'Light Leaks', 'Chromatic Aberration'):
             fields['angle'] = 40
         if kind in ('Vignette', 'Light Leaks'):

@@ -1,0 +1,36 @@
+{
+  "name": "Honey on Linen",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Paper texture",
+      "opacity": 100,
+      "texture": "Paper",
+      "amount": 17,
+      "grain_size": 3,
+      "seed": 232
+    },
+    {
+      "kind": "Adjust",
+      "name": "Restore complexion",
+      "opacity": 65,
+      "source": "Original",
+      "mask": "Skin tones",
+      "warmth": 9
+    },
+    {
+      "kind": "Adjust",
+      "name": "Honey light",
+      "opacity": 100,
+      "warmth": 22,
+      "brightness": 4,
+      "saturation": -12
+    },
+    {
+      "kind": "LUT",
+      "name": "Lift the blacks",
+      "opacity": 76,
+      "lut": "Faded matte"
+    }
+  ]
+}

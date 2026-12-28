@@ -1,7 +1,7 @@
 # [Image Effect Designer](image_effect_designer/README.md)
 
 Design an effect once, preview it on up to three images at a time, then apply it
-to a whole folder. Start with one of [10 editable presets](image_effect_designer/README.md#preset-gallery)
+to a whole folder. Start with one of [30 editable presets](image_effect_designer/README.md#preset-gallery)
 or build your own with up to 50 layers, 16 blend modes, and 17 patterns.
 
 | [Apricot Light](image_effect_designer/presets/01%20Apricot%20Light.json) | [Red Thread](image_effect_designer/presets/05%20Red%20Thread.json) | [Comic Press](image_effect_designer/presets/08%20Comic%20Press.json) | [After Hours](image_effect_designer/presets/09%20After%20Hours.json) | [Gilded Eclipse](image_effect_designer/presets/10%20Gilded%20Eclipse.json) |
@@ -10,7 +10,7 @@ or build your own with up to 50 layers, 16 blend modes, and 17 patterns.
 
 [Install and run](image_effect_designer/README.md#quick-start) ·
 [Headless batch export](image_effect_designer/README.md#headless-export) ·
-[See the editor and all 10 presets](image_effect_designer/README.md#preset-gallery) ·
+[Explore the editor and 30 presets](image_effect_designer/README.md#preset-gallery) ·
 [Browse the Python code](image_effect_designer/image_effect_designer.py)
 
 # Setup

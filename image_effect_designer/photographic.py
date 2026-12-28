@@ -20,7 +20,7 @@ RANGES.update(amount=(0, 100), threshold=(0, 100), levels=(2, 32), grain_size=(1
               seed=(0, 999999), midpoint=(1, 99))
 DEFAULTS = dict.fromkeys(RANGES, 0)
 DEFAULTS.update(amount=35, threshold=64, levels=6, grain_size=2, midpoint=50,
-                third='#fcebc2', lut=LUTS[0], cube='', texture=TEXTURES[0], seed=42)
+                third='#fcebc2', lut=LUTS[0], cube='', texture=TEXTURES[0], seed=42, random_seed=False)
 
 
 @lru_cache(maxsize=4)
@@ -89,6 +89,10 @@ def texture(p, h, w, unit):
         noise = (rng.random(shape, dtype=np.float32)+.25)*lines*4
     else:
         y, x = np.indices(shape, dtype=np.float32)
+        if p['random_seed']:
+            # Vary the weave's position without changing its spacing.
+            x += rng.random()
+            y += rng.random()
         noise = np.cos(np.pi*x)+np.cos(np.pi*y)
     if shape != (h, w):
         noise = np.asarray(Image.fromarray(noise).resize((w, h), Image.Resampling.BILINEAR))

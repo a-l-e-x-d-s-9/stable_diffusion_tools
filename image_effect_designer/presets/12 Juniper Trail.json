@@ -1,0 +1,30 @@
+{
+  "name": "Juniper Trail",
+  "layers": [
+    {
+      "kind": "Adjust",
+      "name": "Woodland contrast",
+      "opacity": 100,
+      "contrast": 13,
+      "saturation": -16
+    },
+    {
+      "kind": "Color Balance",
+      "name": "Cool canopy",
+      "opacity": 100,
+      "shadows_g": 5,
+      "shadows_b": 7,
+      "highlights_r": 5,
+      "highlights_b": -9
+    },
+    {
+      "kind": "Selective Color",
+      "name": "Olive to juniper",
+      "opacity": 100,
+      "color": "#84943a",
+      "second": "#417c60",
+      "tolerance": 26,
+      "feather": 32
+    }
+  ]
+}

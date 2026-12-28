@@ -1,0 +1,22 @@
+{
+  "name": "Pearl Window",
+  "layers": [
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 24,
+      "radius": 23,
+      "threshold": 62
+    },
+    {
+      "kind": "RGB Curves",
+      "name": "Porcelain light",
+      "opacity": 100,
+      "curve_master_0": 5,
+      "curve_master_2": 8,
+      "curve_master_3": 6,
+      "curve_blue_4": -4
+    }
+  ]
+}

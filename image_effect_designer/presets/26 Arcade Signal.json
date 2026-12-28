@@ -1,0 +1,55 @@
+{
+  "name": "Arcade Signal",
+  "layers": [
+    {
+      "kind": "Film Grain",
+      "name": "Silver grain",
+      "opacity": 100,
+      "amount": 19,
+      "grain_size": 2,
+      "seed": 145
+    },
+    {
+      "kind": "Vignette",
+      "name": "Corner shade",
+      "opacity": 78,
+      "color": "#090319",
+      "width": 52,
+      "feather": 70,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Pattern",
+      "name": "Stripes plate",
+      "opacity": 42,
+      "pattern": "Stripes",
+      "color": "#100724",
+      "spacing": 8,
+      "width": 36,
+      "angle": 90,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 38,
+      "radius": 10,
+      "threshold": 50
+    },
+    {
+      "kind": "Chromatic Aberration",
+      "name": "RGB separation",
+      "opacity": 100,
+      "amount": 38,
+      "angle": 0
+    },
+    {
+      "kind": "Adjust",
+      "name": "Arcade color",
+      "opacity": 100,
+      "contrast": 22,
+      "saturation": 41
+    }
+  ]
+}

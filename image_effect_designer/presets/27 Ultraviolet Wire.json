@@ -1,0 +1,42 @@
+{
+  "name": "Ultraviolet Wire",
+  "layers": [
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 41,
+      "radius": 13,
+      "threshold": 48
+    },
+    {
+      "kind": "Pattern",
+      "name": "Triangle grid plate",
+      "opacity": 21,
+      "pattern": "Triangle grid",
+      "color": "#c78bff",
+      "spacing": 54,
+      "width": 8,
+      "angle": 15,
+      "mask": "Shadows"
+    },
+    {
+      "kind": "Edge Glow",
+      "name": "Electric outlines",
+      "opacity": 100,
+      "color": "#42ffff",
+      "amount": 88,
+      "threshold": 6,
+      "radius": 3
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Blacklight",
+      "opacity": 100,
+      "color": "#080520",
+      "second": "#47148e",
+      "third": "#ff4dc8",
+      "midpoint": 64
+    }
+  ]
+}

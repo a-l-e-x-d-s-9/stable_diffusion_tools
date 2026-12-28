@@ -1,0 +1,46 @@
+{
+  "name": "Velvet Theatre",
+  "layers": [
+    {
+      "kind": "Vignette",
+      "name": "Corner shade",
+      "opacity": 72,
+      "color": "#31071e",
+      "width": 52,
+      "feather": 70,
+      "blend": "Multiply"
+    },
+    {
+      "kind": "Bloom",
+      "name": "Highlight diffusion",
+      "opacity": 100,
+      "amount": 19,
+      "radius": 24,
+      "threshold": 56
+    },
+    {
+      "kind": "Blur",
+      "name": "Velvet softness",
+      "opacity": 25,
+      "radius": 6,
+      "mask": "Skin tones"
+    },
+    {
+      "kind": "Adjust",
+      "name": "Stage contrast",
+      "opacity": 100,
+      "contrast": 20,
+      "saturation": -15
+    },
+    {
+      "kind": "Color Balance",
+      "name": "Wine shadows",
+      "opacity": 100,
+      "shadows_r": 16,
+      "shadows_g": -6,
+      "shadows_b": 4,
+      "midtones_r": 8,
+      "highlights_b": -12
+    }
+  ]
+}

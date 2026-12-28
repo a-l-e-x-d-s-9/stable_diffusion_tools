@@ -9,7 +9,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt6.QtTest import QTest
 from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QPushButton, QComboBox
+from PyQt6.QtWidgets import QPushButton, QComboBox, QCheckBox
 from color_picker import ColorPicker
 from ui_controls import HoverSwatch
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
@@ -161,7 +161,7 @@ class Tests(unittest.TestCase):
                 'image_effect_designer.QStandardPaths.writableLocation', return_value=folder):
             root = Path(folder)
             for i in range(5):
-                fx.Image.new('RGB', (64, 96), (20+i, 60, 70)).save(root/f'{i}.png')
+                fx.Image.new('RGB', (160, 64) if i == 4 else (64, 96), (20+i, 60, 70)).save(root/f'{i}.png')
             w = Designer()
             w.show()
             w.open(root)
@@ -190,6 +190,9 @@ class Tests(unittest.TestCase):
             self.assertEqual(w.preview_rows, [4, 0, 3])
             self.assertEqual({w.browser.row(i) for i in w.browser.selectedItems()}, {4, 0, 3})
             for i, index in enumerate(w.preview_rows):
+                self.assertEqual(w.originals[i][2].text(), 'Original')
+                self.assertEqual(w.views[i][2].text(), 'With effect')
+                self.assertEqual(w.views[i][2].toolTip(), str(w.paths[index]))
                 before = w.originals[i][1].original_pixmap.toImage()
                 after = w.views[i][1].original_pixmap.toImage()
                 self.assertEqual(before.pixelColor(0, 0).red(), 20+index)
@@ -205,6 +208,13 @@ class Tests(unittest.TestCase):
             click(1, Qt.KeyboardModifier.NoModifier)
             self.assertEqual(w.preview_rows, [1, 2, 3])
             w.triple.setChecked(False)
+            wait_for_preview()
+            self.assertLess(w.originals[0][0].x(), w.views[0][0].x())
+            w.browser.setCurrentRow(4)
+            wait_for_preview()
+            self.assertLess(w.originals[0][0].y(), w.views[0][0].y())
+            self.assertEqual(w.originals[0][0].x(), w.views[0][0].x())
+            w.browser.setCurrentRow(1)
             wait_for_preview()
             self.assertLess(w.originals[0][0].x(), w.views[0][0].x())
             initial = w.name.text()
@@ -228,6 +238,113 @@ class Tests(unittest.TestCase):
             reopened = Designer()
             self.assertEqual(reopened.effect_folder(), folder)
             reopened.close()
+
+    def test_library_navigation(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder, patch(
+                'image_effect_designer.QStandardPaths.writableLocation', return_value=folder):
+            w = Designer()
+            w.show()
+            app.processEvents()
+            picker = w.library_picker
+            w.next_effect.click()
+            self.assertIn(w.effect['name'], picker.currentText())
+            w.favorite()
+            picker.choose(1)
+            self.assertTrue(picker.currentText().startswith('★'))
+            QTest.keyClick(picker, Qt.Key.Key_Down)
+            self.assertEqual(picker.currentIndex(), 3)
+            picker.populate()
+            self.assertEqual(picker.currentIndex(), 3)
+            w.previous_effect.click()
+            self.assertEqual(picker.currentIndex(), 1)
+            QTest.keyClick(picker, Qt.Key.Key_Up)
+            self.assertEqual(picker.currentIndex(), max(picker.entries))
+            w.next_effect.click()
+            self.assertEqual(picker.currentIndex(), 1)
+            w.rename('Unsaved draft')
+            with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Cancel):
+                picker.setCurrentIndex(4)
+                picker.activated.emit(4)
+            self.assertEqual(picker.currentIndex(), 1)
+            self.assertEqual(w.effect['name'], 'Unsaved draft')
+            w.close()
+
+    def test_recent_navigation(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder, patch(
+                'image_effect_designer.QStandardPaths.writableLocation', return_value=folder):
+            w = Designer()
+            w.show()
+            app.processEvents()
+            picker = w.library_picker
+            w.recent = [dict(fx.new_effect(), name=f'Recent {n}') for n in range(2)]
+            picker.populate()
+            picker.choose(max(i for i, group in picker.groups.items() if group == 'Presets'))
+            with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Cancel) as prompt:
+                w.next_effect.click()
+                self.assertEqual(w.effect['name'], 'Recent 0')
+                w.next_effect.click()
+                self.assertEqual(w.effect['name'], 'Recent 1')
+                w.previous_effect.click()
+                prompt.assert_not_called()
+                w.change(0, 'contrast', 21)
+                w.next_effect.click()
+                prompt.assert_called_once()
+                self.assertEqual(w.effect['name'], 'Recent 0')
+            w.close()
+
+    def test_new_controls_and_output(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder, patch(
+                'image_effect_designer.QStandardPaths.writableLocation', return_value=folder):
+            root = Path(folder)
+            source = root/'input'
+            source.mkdir()
+            fx.Image.new('RGB', (80, 60), 'orange').save(source/'photo.png')
+            w = Designer()
+            w.show()
+            w.open(source)
+            app.processEvents()
+            w.kind.setCurrentText('Transform')
+            w.add()
+            w.scroll.widget().findChild(QCheckBox, 'flip_x').click()
+            self.assertTrue(w.layers[0]['flip_x'])
+            for kind, key, value in [('Noise', 'noise', 'Speckle'),
+                                     ('Artifacts and Distortions', 'artifact', 'Wave')]:
+                w.kind.setCurrentText(kind)
+                w.add()
+                w.scroll.widget().findChild(QComboBox, key).setCurrentText(value)
+                self.assertEqual(w.layers[0][key], value)
+            def random_option():
+                return w.scroll.widget().findChild(QCheckBox, 'random_seed')
+
+            self.assertIsNone(random_option())
+            w.change(0, 'artifact', 'Scanline jitter')
+            random_option().click()
+            self.assertTrue(w.layers[0]['random_seed'])
+            w.undo.trigger()
+            self.assertFalse(random_option().isChecked())
+            w.redo.trigger()
+            self.assertTrue(random_option().isChecked())
+            w.target.selectAll()
+            QTest.keyClicks(w.target, str(root/'missing'/'result'))
+            with patch.object(QMessageBox, 'warning') as warning:
+                w.run_batch()
+                self.assertIn(str(root/'missing'), warning.call_args.args[2])
+                self.assertFalse((root/'missing').exists())
+            w.target.selectAll()
+            QTest.keyClicks(w.target, 'My output')
+            w.generate_name()
+            self.assertEqual(w.target.text(), 'My output')
+            w.run_batch()
+            self.assertTrue(w.batch is None or w.batch.finished(10))
+            if w.batch:
+                w.advance()
+            self.assertTrue((root/'My output'/'photo.png').exists())
+            w.destination(True)
+            self.assertTrue(w.target.text().endswith(w.effect['name']))
+            w.close()
 
     def test_dropdown_focus(self):
         app = QApplication.instance() or QApplication([])
@@ -301,8 +418,10 @@ class Tests(unittest.TestCase):
                 QTest.qWait(40)
                 if not w.jobs and not w.refresh.isActive() and not w.icons and w.next_icon == 4:
                     break
-            for frame, label, caption in w.views:
+            self.assertEqual(len(w.preview_rows), 3)
+            for index, (frame, label, caption) in zip(w.preview_rows, w.views):
                 self.assertTrue(frame.isVisible())
+                self.assertIn(w.paths[index].name, caption.text())
                 self.assertFalse(label.pixmap().isNull())
             if os.getenv('DESIGNER_CAPTURE'):
                 w.grab().save(os.environ['DESIGNER_CAPTURE'])

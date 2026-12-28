@@ -1,0 +1,54 @@
+{
+  "name": "Mint Risograph",
+  "layers": [
+    {
+      "kind": "Texture Overlay",
+      "name": "Paper texture",
+      "opacity": 100,
+      "texture": "Paper",
+      "amount": 34,
+      "grain_size": 3,
+      "seed": 240
+    },
+    {
+      "kind": "Chromatic Aberration",
+      "name": "Shift print plates",
+      "opacity": 100,
+      "amount": 21,
+      "angle": 0
+    },
+    {
+      "kind": "Pattern",
+      "name": "Staggered dots plate",
+      "opacity": 53,
+      "pattern": "Staggered dots",
+      "color": "#032632",
+      "spacing": 15,
+      "width": 52,
+      "angle": 24,
+      "mask": "Midtones"
+    },
+    {
+      "kind": "Gradient Map",
+      "name": "Pine and mint",
+      "opacity": 100,
+      "color": "#082f37",
+      "second": "#30c697",
+      "third": "#fff5d7",
+      "midpoint": 50
+    },
+    {
+      "kind": "Posterize",
+      "name": "Five ink densities",
+      "opacity": 100,
+      "levels": 5
+    },
+    {
+      "kind": "Adjust",
+      "name": "Ink separation",
+      "opacity": 100,
+      "saturation": -100,
+      "contrast": 20
+    }
+  ]
+}
