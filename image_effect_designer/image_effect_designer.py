@@ -17,15 +17,21 @@ from PyQt6.QtWidgets import (
     QFileDialog, QMessageBox, QProgressBar, QSizePolicy
 )
 
-from color_picker import ColorPicker
+from color_picker import ColorPicker, remember_color
+from ui_controls import PreviewSampler, dropper_button, icon
 import effects as fx
 
 H = Qt.Orientation.Horizontal
 CHECKED = Qt.CheckState.Checked
 
 
-def button(text, action):
+def button(text, action, symbol=None, hint=None):
     b = QPushButton(text)
+    if symbol:
+        b.setIcon(icon(symbol))
+    if hint:
+        b.setToolTip(hint)
+        b.setAccessibleName(text or hint)
     b.clicked.connect(lambda: action())
     return b
 
@@ -92,31 +98,37 @@ class Designer(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
 
-        def action(label, key, callback):
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toolbar.setIconSize(QSize(16, 16))
+
+        def action(label, key, callback, symbol=None):
             a = toolbar.addAction(label)
             a.setShortcut(key)
+            a.setToolTip(f'{label} ({key})')
+            if symbol:
+                a.setIcon(icon(symbol, '#9bd4ff'))
             a.triggered.connect(lambda: callback())
             return a
 
-        action('Open folder', 'Ctrl+O', self.choose_folder)
+        action('Open folder', 'Ctrl+O', self.choose_folder, 'folder')
         toolbar.addSeparator()
-        action('New', 'Ctrl+N', lambda: self.replace(fx.new_effect()))
-        action('Import', 'Ctrl+I', self.import_file)
-        action('Save effect', 'Ctrl+S', self.save)
+        action('New effect', 'Ctrl+N', lambda: self.replace(fx.new_effect()))
+        action('Load effect', 'Ctrl+I', self.import_file, 'import')
+        action('Save effect', 'Ctrl+S', self.save, 'save')
         recent = QPushButton('Recent')
         self.menu = QMenu(recent)
         self.menu.aboutToShow.connect(self.populate)
         recent.setMenu(self.menu)
         toolbar.addWidget(recent)
         toolbar.addSeparator()
-        self.undo = action('Undo', 'Ctrl+Z', lambda: self.travel(self.history, self.future))
-        self.redo = action('Redo', 'Ctrl+Y', lambda: self.travel(self.future, self.history))
+        self.undo = action('Undo', 'Ctrl+Z', lambda: self.travel(self.history, self.future), 'undo')
+        self.redo = action('Redo', 'Ctrl+Y', lambda: self.travel(self.future, self.history), 'redo')
         self.redo.setShortcuts(['Ctrl+Y', 'Ctrl+Shift+Z'])
         toolbar.addSeparator()
         action('‹ Previous', 'PgUp', lambda: self.step(-1))
         action('Next ›', 'PgDown', lambda: self.step(1))
         self.triple = QCheckBox('3 images  ')
-        self.before = QCheckBox('Original  ')
+        self.before = QCheckBox('Compare originals  ')
         for check in (self.triple, self.before):
             toolbar.addWidget(check)
         self.before.toggled.connect(self.schedule)
@@ -133,11 +145,13 @@ class Designer(QMainWindow):
         self.target = QLineEdit()
         self.target.setReadOnly(True)
         self.target.setPlaceholderText('Open an image folder to set the automatic destination')
-        self.apply = button('Apply All', self.run_batch)
+        self.apply = button('Export all', self.run_batch, 'export', 'Apply the effect to every image in the folder and save PNG copies')
         self.apply.setObjectName('apply')
-        layout.addWidget(row(QLabel('Effect'), self.name, button('Generate name', self.generate_name),
+        self.apply.setEnabled(False)
+        layout.addWidget(row(QLabel('Effect'), self.name, button('Generate name', self.generate_name, hint='Create a timestamped name and keep the current layers'),
                              QLabel('Output'), self.target,
-                             button('Browse…', self.destination), button('Auto', lambda: self.destination(True)),
+                             button('Choose folder…', self.destination),
+                             button('Auto path', lambda: self.destination(True), hint='Use the source folder name plus the effect name'),
                              self.apply))
         split = QSplitter(H)
         layout.addWidget(split, 1)
@@ -172,7 +186,9 @@ class Designer(QMainWindow):
         self.count = QLabel()
         self.kind = QComboBox()
         self.kind.addItems(fx.KINDS)
-        panel.addWidget(row(self.count, self.kind, button('+ Add', self.add)))
+        self.add_button = button('Add layer', self.add, 'add', 'Insert a layer above the selected one')
+        self.add_button.setObjectName('addLayer')
+        panel.addWidget(row(self.count, self.kind, self.add_button))
         self.list = QListWidget()
         self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -181,8 +197,14 @@ class Designer(QMainWindow):
         self.list.itemChanged.connect(self.visibility)
         self.list.model().rowsMoved.connect(self.moved)
         panel.addWidget(self.list)
-        panel.addWidget(row(button('↑', lambda: self.move(-1)), button('↓', lambda: self.move(1)),
-                            button('Copy', self.copy), button('Paste', self.paste), button('Delete', self.delete)))
+        self.up_button = button('', lambda: self.move(-1), 'up', 'Move layer up')
+        self.down_button = button('', lambda: self.move(1), 'down', 'Move layer down')
+        self.copy_button = button('Copy', self.copy, hint='Copy layer (Ctrl+C)')
+        self.paste_button = button('Paste', self.paste, hint='Paste layer (Ctrl+V)')
+        self.delete_button = button('Delete', self.delete, 'delete', 'Delete selected layer (Delete)')
+        self.delete_button.setObjectName('deleteLayer')
+        panel.addWidget(row(self.up_button, self.down_button, self.copy_button,
+                            self.paste_button, self.delete_button))
         for key, callback in [('Ctrl+C', self.copy), ('Ctrl+V', self.paste), ('Delete', self.delete)]:
             a = self.list.addAction(key)
             a.setShortcut(key)
@@ -196,7 +218,7 @@ class Designer(QMainWindow):
         right.setSizes([250, 530])
         split.setSizes([260, 790, 370])
         self.progress = QProgressBar()
-        self.stop = button('Cancel', self.cancel)
+        self.stop = button('Stop export', self.cancel)
         self.running = row(self.progress, self.stop)
         self.statusBar().addPermanentWidget(self.running)
         self.running.hide()
@@ -211,7 +233,15 @@ class Designer(QMainWindow):
             QPushButton, QToolButton {background:#424247; padding:5px 8px; border-radius:4px}
             QPushButton:hover, QToolButton:hover {background:#51515a}
             QPushButton#apply {background:#267553; font-weight:bold}
-            QToolButton:disabled {color:#85858a}
+            QPushButton#apply:hover {background:#328761}
+            QPushButton#addLayer {background:#245c99}
+            QPushButton#addLayer:hover {background:#3174ba}
+            QPushButton#deleteLayer:enabled {background:#71373e}
+            QPushButton#deleteLayer:hover {background:#98424b}
+            QPushButton:pressed, QToolButton:pressed {background:#235890}
+            QPushButton:disabled, QToolButton:disabled, QPushButton#addLayer:disabled,
+            QPushButton#apply:disabled {color:#929299; background:#39393e}
+            QPushButton:focus, QToolButton:focus {border:1px solid #91c4ff}
             QSplitter::handle {background:#242426}
             QSlider::sub-page:horizontal {background:#3275b9}
             QSlider::groove:horizontal {height:5px; background:#171719}
@@ -304,6 +334,7 @@ class Designer(QMainWindow):
             job.cancel()
         self.icons.clear()
         self.source, self.paths, self.manual = folder, paths, None
+        self.apply.setEnabled(bool(paths) and not self.batch)
         self.setWindowTitle(f'Image Effect Designer  —  {folder}')
         self.output()
         self.preview_rows = []
@@ -477,7 +508,7 @@ class Designer(QMainWindow):
         self.redo.setEnabled(bool(self.future))
         self.name.setText(self.effect['name'])
         self.output()
-        self.count.setText(f'Layers  {len(self.layers)}/20')
+        self.count.setText(f'Layers  {len(self.layers)}/{fx.MAX_LAYERS}')
         self.list.blockSignals(True)
         self.list.clear()
         for i, p in enumerate(self.layers):
@@ -520,8 +551,8 @@ class Designer(QMainWindow):
         self.insert(p)
 
     def insert(self, p):
-        if len(self.layers) >= 20:
-            self.statusBar().showMessage('Layer limit reached (20)')
+        if len(self.layers) >= fx.MAX_LAYERS:
+            self.statusBar().showMessage(f'Layer limit reached ({fx.MAX_LAYERS})')
             return
         self.checkpoint()
         i = max(0, self.list.currentRow())
@@ -531,6 +562,7 @@ class Designer(QMainWindow):
     def copy(self):
         if self.list.currentRow() >= 0:
             self.clipboard = self.layers[self.list.currentRow()].copy()
+            self.update_layer_buttons()
             self.statusBar().showMessage('Layer copied', 2000)
 
     def paste(self):
@@ -573,7 +605,18 @@ class Designer(QMainWindow):
             self.pattern_icons[style] = QIcon(pixmap(fx.render(base, [layer])))
         return self.pattern_icons[style]
 
+    def update_layer_buttons(self):
+        i = self.list.currentRow()
+        room = len(self.layers) < fx.MAX_LAYERS
+        self.add_button.setEnabled(room)
+        self.up_button.setEnabled(i > 0)
+        self.down_button.setEnabled(0 <= i < len(self.layers)-1)
+        self.copy_button.setEnabled(i >= 0)
+        self.paste_button.setEnabled(room and self.clipboard is not None)
+        self.delete_button.setEnabled(i >= 0)
+
     def inspect(self):
+        self.update_layer_buttons()
         old = self.scroll.takeWidget()
         if old:
             old.deleteLater()
@@ -625,6 +668,14 @@ class Designer(QMainWindow):
             number.valueChanged.connect(lambda value: edit(key, value))
             form.addRow(label or key.title(), row(bar, number))
 
+        def sample_preview():
+            labels = [picture for _, picture, _ in self.views + self.originals
+                      if picture.isVisible() and not picture.pixmap().isNull()]
+            if not labels:
+                self.statusBar().showMessage('Open a folder and wait for a preview before picking a color.', 3500)
+                return None
+            return PreviewSampler(self, labels).run()
+
         def color(key, label):
             swatch = QPushButton()
 
@@ -635,14 +686,7 @@ class Designer(QMainWindow):
 
             def choose():
                 initial = p[key]
-                def sample():
-                    try:
-                        path = self.paths[self.browser.currentRow()]
-                        return fx.load(path)
-                    except Exception as exc:
-                        QMessageBox.warning(self, 'Cannot sample image', str(exc))
-
-                dialog = ColorPicker(QColor(initial), sample if self.preview_rows else None,
+                dialog = ColorPicker(QColor(initial), can_sample=bool(self.preview_rows),
                                      stylesheet=self.styleSheet())
                 dialog.setScreen(self.screen())
                 dialog.setWindowTitle(label)
@@ -660,16 +704,35 @@ class Designer(QMainWindow):
                 dialog.currentColorChanged.connect(show_color)
                 if self.autosave.isActive():
                     self.remember()
+                # Temporarily release modality so the same previews can receive clicks.
                 accepted = dialog.exec()
+                while accepted == ColorPicker.PICK_PREVIEW:
+                    value = sample_preview()
+                    if value is not None:
+                        dialog.select(value)
+                    accepted = dialog.exec()
                 p[key] = initial
                 if accepted:
                     edit(key, dialog.currentColor().name())
                 update()
                 self.schedule()
                 dialog.deleteLater()
+
+            def pick():
+                value = sample_preview()
+                if value is not None:
+                    remember_color(value.name())
+                    edit(key, value.name())
+                    update()
+
             update()
+            swatch.setAccessibleName(f'Choose {label}')
+            swatch.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             swatch.clicked.connect(choose)
-            form.addRow(label, swatch)
+            dropper = dropper_button(label)
+            dropper.setObjectName('pick_' + key)
+            dropper.clicked.connect(pick)
+            form.addRow(label, row(swatch, dropper))
 
         name = QLineEdit(p['name'])
         name.setPlaceholderText(p['kind'])
@@ -829,7 +892,7 @@ class Designer(QMainWindow):
         if not jobs:
             self.batch = None
             self.running.hide()
-            self.apply.setEnabled(True)
+            self.apply.setEnabled(bool(self.paths))
             msg = ('Cancelled. ' if b['cancelled'] else '') + f"Saved {b['saved']} images to {b['folder']}"
             self.statusBar().showMessage(msg)
             if b['errors']:
@@ -837,7 +900,7 @@ class Designer(QMainWindow):
 
     def closeEvent(self, event):
         if self.batch:
-            self.statusBar().showMessage('Wait for Apply All to finish or click Cancel before closing.')
+            self.statusBar().showMessage('Wait for the export to finish or click Stop export before closing.')
             event.ignore()
             return
         if self.autosave.isActive():

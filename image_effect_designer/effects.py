@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageColor, ImageEnhance, ImageFilter, ImageOps, PngImagePlugin
 
+MAX_LAYERS = 50
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff', '.avif', '.gif'}
 INPUTS = ['Composite', 'Original', 'Custom image']
 MASKS = ['All', 'Shadows', 'Midtones', 'Highlights', 'Luminance range',
@@ -43,8 +44,8 @@ def validate(data):
     if not isinstance(data, dict) or not isinstance(data.get('name'), str):
         raise ValueError('Missing effect name')
     layers = data.get('layers')
-    if not isinstance(layers, list) or len(layers) > 20:
-        raise ValueError('Expected a list of up to 20 layers')
+    if not isinstance(layers, list) or len(layers) > MAX_LAYERS:
+        raise ValueError(f'Expected a list of up to {MAX_LAYERS} layers')
     result = []
     for raw in layers:
         if not isinstance(raw, dict):

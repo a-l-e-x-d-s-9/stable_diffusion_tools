@@ -11,6 +11,7 @@ from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QPushButton, QComboBox
 from color_picker import ColorPicker
+from ui_controls import HoverSwatch
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from image_effect_designer import Designer
 import effects as fx
@@ -58,6 +59,64 @@ class Tests(unittest.TestCase):
             window.undo.trigger()
             self.assertEqual(window.layers[0]['color'], initial)
             window.close()
+
+    def test_visible_eyedroppers(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder, patch(
+                'image_effect_designer.QStandardPaths.writableLocation', return_value=folder), patch(
+                'color_picker.QSettings') as settings:
+            settings.return_value.value.side_effect = lambda key, default, **kw: default
+            for i in range(3):
+                fx.Image.new('RGB', (180, 150), (20+i, 60, 70)).save(Path(folder)/f'{i}.png')
+            w = Designer()
+            w.show()
+            w.open(Path(folder))
+            w.triple.setChecked(True)
+            w.before.setChecked(True)
+            w.change(0, 'brightness', 100)
+            w.insert(dict(fx.layer('Gradient'), mask='Near color', opacity=0))
+            for _ in range(80):
+                QTest.qWait(30)
+                if not w.refresh.isActive() and not w.jobs:
+                    break
+            hovered = []
+
+            def click_preview(label):
+                pos = label.mapTo(w, label.rect().center())
+                QTest.mouseMove(w.windowHandle(), pos)
+                for swatch in w.findChildren(HoverSwatch):
+                    if swatch.isVisible():
+                        image = swatch.grab().toImage()
+                        hovered.append((image.pixelColor(image.rect().center()).name(),
+                                        swatch.geometry().contains(pos)))
+                QTest.mouseClick(w.windowHandle(), Qt.MouseButton.LeftButton, pos=pos)
+
+            def pick(key, label):
+                QTimer.singleShot(30, lambda: click_preview(label))
+                w.scroll.widget().findChild(QPushButton, 'pick_'+key).click()
+
+            pick('sample', w.originals[1][1])
+            self.assertEqual(w.layers[0]['sample'], '#153c46')
+            pick('second', w.views[2][1])
+            self.assertEqual(w.layers[0]['second'], '#2c788c')
+            w.undo.trigger()
+            self.assertEqual(w.layers[0]['second'], fx.layer()['second'])
+            QTimer.singleShot(20, lambda: QTest.keyClick(w, Qt.Key.Key_Escape))
+            w.scroll.widget().findChild(QPushButton, 'pick_color').click()
+            self.assertEqual(w.layers[0]['color'], fx.layer()['color'])
+            def sample_in_dialog():
+                picker = app.activeModalWidget()
+                picker.findChild(QPushButton, 'dialogDropper').click()
+                QTimer.singleShot(30, lambda: click_preview(w.originals[2][1]))
+                QTimer.singleShot(80, picker.accept)
+            QTimer.singleShot(40, sample_in_dialog)
+            next(b for b in w.scroll.widget().findChildren(QPushButton)
+                 if b.accessibleName() == 'Choose Color').click()
+            self.assertEqual(w.layers[0]['color'], '#163c46')
+            self.assertEqual(hovered, [('#153c46', False), ('#2c788c', False), ('#163c46', False)])
+            self.assertFalse(any(s.isVisible() for s in w.findChildren(HoverSwatch)))
+            self.assertIsNone(app.overrideCursor())
+            w.close()
 
     def test_patterns(self):
         source = fx.Image.linear_gradient('L').resize((180, 125)).convert('RGBA')
@@ -276,9 +335,14 @@ class Tests(unittest.TestCase):
                 w.rename(str(i))
                 w.remember()
             self.assertEqual(len(json.loads(w.config.read_text())), 20)
-            for i in range(25):
+            for i in range(55):
                 w.paste()
-            self.assertEqual(len(w.layers), 20)
+            self.assertEqual(len(w.layers), 50)
+            self.assertFalse(w.add_button.isEnabled())
+            self.assertFalse(w.paste_button.isEnabled())
+            self.assertEqual(fx.validate(w.effect), w.effect)
+            with self.assertRaises(ValueError):
+                fx.validate(dict(w.effect, layers=w.layers+[fx.layer()]))
             for _ in range(20):
                 w.delete()
             self.assertEqual(len(w.history), 30)

@@ -49,13 +49,13 @@ three previews.
    a thumbnail to add or remove it. Removing images leaves the other previews
    in order without filling empty slots. Adding a fourth drops the oldest.
    A plain click returns to consecutive images.
-   **Original** shows the source beside one edit or above each of several edits.
-   Apply All still processes the entire folder.
-3. Start with the Adjust layer or pick a type and click **+ Add**. For example,
+   **Compare originals** shows the source beside one edit or above each of several edits.
+   Export all still processes the entire folder.
+3. Start with the Adjust layer or pick a type and click **Add layer**. For example,
    try a Fill with a warm orange, Soft light, 35% opacity and the Midtones mask.
    Add a Pattern layer with the Dots style at 15% opacity and set the mask to Shadows. Click a color swatch
    to preview a new color and enter an exact hex value.
-4. Layers render bottom to top. Drag a layer or use the arrows. Uncheck it to
+4. Stack up to 50 layers. Layers render bottom to top. Drag a layer or use the arrows. Uncheck it to
    hide it. With the list focused, Ctrl+C, Ctrl+V and Delete edit layers.
    Ctrl+Z and Ctrl+Y undo and redo up to 30 edits.
 5. Type a name or click **Generate name** for a new timestamp without changing
@@ -66,7 +66,7 @@ three previews.
 
 ## Patterns
 
-Select **Pattern** and click **+ Add**. Choose a thumbnail from **Style** or use
+Select **Pattern** and click **Add layer**. Choose a thumbnail from **Style** or use
 Up and Down to compare styles while keeping the layer settings. Add multiple
 Pattern layers to combine designs. Older effects convert automatically on load.
 
@@ -79,8 +79,15 @@ Pattern layers to combine designs. Older effects convert automatically on load.
 
 Click any color swatch. Drag around the ring to set hue, then drag in the
 triangle toward the pure color, white or black. Switch between HSL, HSV and RGB
-for fine adjustments, or paste a six-digit hex code. **Sample image** opens
-the selected original photo. Click a point to read the underlying source pixel.
+for fine adjustments, or paste a six-digit hex code.
+
+Use the eyedropper to the right of any color swatch to pick a displayed pixel
+directly from a preview. Enable **Compare originals** to sample the unedited
+images too. A circle beside the crosshair shows the current color, and the status bar
+shows its hex value. Esc or
+right-click cancels sampling. The eyedropper beside the hex field in the color
+window temporarily hides that window, then returns so you can adjust the pick.
+
 Recent colors are shared between effects. Click **Original** to reset the
 selection. **Apply color** saves one undo step and Esc cancels the preview.
 
@@ -98,12 +105,12 @@ replaces lower layers. Use opacity, blending or a mask to retain them.
 Pattern spacing and blur radius are in pixels per 1,000 pixels of the shorter
 side. Reduced previews can differ slightly for fine details and edge masks.
 
-**Apply All** snapshots the current stack and writes full-size 8-bit PNGs,
+**Export all** snapshots the current stack and writes full-size 8-bit PNGs,
 preserving source transparency and PNG text such as generation parameters.
 Animated or multipage inputs use the first frame. Format support depends on
 Pillow and its installed codecs. The default sibling folder is
-`<source>_<effect name>`. Browse selects another directory and Auto restores
-the default. Existing files get numbered alternatives. Cancel lets active
+`<source>_<effect name>`. **Choose folder…** selects another directory and **Auto path** restores
+the default. Existing files get numbered alternatives. **Stop export** lets active
 files finish. Large full-resolution images can require substantial RAM.
 
 Run tests with `python -m unittest -v` from this directory in the same environment.

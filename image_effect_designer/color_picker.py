@@ -11,6 +11,15 @@ from PyQt6.QtWidgets import (
 )
 
 
+from ui_controls import dropper_button
+
+
+def remember_color(code):
+    settings = QSettings('ImageEffectDesigner', 'ColorPicker')
+    recent = settings.value('recent', [], type=list)
+    settings.setValue('recent', [code]+[c for c in recent if c != code][:11])
+
+
 def marker(painter, point):
     painter.setBrush(Qt.BrushStyle.NoBrush)
     for radius, color in [(7, '#121216'), (5, '#ffffff')]:
@@ -121,36 +130,11 @@ class Ramp(QSlider):
     mouseMoveEvent = mousePressEvent
 
 
-class SampleImage(QDialog):
-    def __init__(self, parent, image):
-        super().__init__(parent)
-        self.setWindowTitle('Pick a pixel from the original  ·  Esc to cancel')
-        self.setCursor(Qt.CursorShape.CrossCursor)
-        self.image = image
-        area = parent.screen().availableGeometry()
-        scale = min(area.width()*.8/image.width, area.height()*.8/image.height)
-        self.setFixedSize(max(1, int(image.width*scale)), max(1, int(image.height*scale)))
-        preview = image.resize((self.width(), self.height()))
-        self.preview = QImage(preview.tobytes(), self.width(), self.height(),
-                              QImage.Format.Format_RGBA8888).copy()
-        self.color = None
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.drawImage(0, 0, self.preview)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            x = int((event.pos().x()+.5)*self.image.width/self.width())
-            y = int((event.pos().y()+.5)*self.image.height/self.height())
-            self.color = QColor(*self.image.getpixel((x, y))[:3])
-            self.accept()
-
-
 class ColorPicker(QDialog):
     currentColorChanged = pyqtSignal(QColor)
+    PICK_PREVIEW = 2
 
-    def __init__(self, initial, sample=None, *, stylesheet=''):
+    def __init__(self, initial, *, can_sample=False, stylesheet=''):
         # GNOME attaches parented modal dialogs to the editor when dragged.
         # exec() still keeps this independent window application-modal.
         super().__init__()
@@ -208,15 +192,11 @@ class ColorPicker(QDialog):
         self.hex.textEdited.connect(self.from_hex)
         self.hex.editingFinished.connect(self.sync)
         line.addWidget(self.hex)
-        if sample:
-            def eyedropper():
-                image = sample()
-                if image:
-                    dialog = SampleImage(self, image)
-                    if dialog.exec():
-                        self.select(dialog.color)
-                    dialog.deleteLater()
-            button(line, 'Sample image', eyedropper)
+        pick = dropper_button('color')
+        pick.setObjectName('dialogDropper')
+        pick.setEnabled(can_sample)
+        pick.clicked.connect(lambda: self.done(self.PICK_PREVIEW))
+        line.addWidget(pick)
         self.channels = []
         for i in range(3):
             line = row()
@@ -325,7 +305,6 @@ class ColorPicker(QDialog):
             ramp.update()
 
     def accept(self):
-        code = self.currentColor().name()
-        self.settings.setValue('recent', [code]+[c for c in self.recent if c != code][:11])
+        remember_color(self.currentColor().name())
         self.settings.setValue('mode', self.mode.currentText())
         super().accept()
