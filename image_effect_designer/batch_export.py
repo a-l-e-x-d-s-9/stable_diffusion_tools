@@ -9,6 +9,7 @@ from threading import Event, Lock
 from time import perf_counter
 
 import effects as fx
+import photographic as photo
 
 
 def images(folder):
@@ -38,7 +39,11 @@ class Batch:
             raise ValueError('Choose an output folder different from the source.')
         self.layers = deepcopy(layers)
         for layer in self.layers:
-            if layer['visible'] and layer['opacity'] and layer['source'] == 'Custom image':
+            if not layer['visible'] or not layer['opacity']:
+                continue
+            if layer['kind'] == 'LUT' and layer['lut'] == 'Custom .cube':
+                photo.cube_filter(layer['cube'])
+            if layer['source'] == 'Custom image':
                 if not layer['path']:
                     raise ValueError('Missing custom image in effect.')
                 fx.load(layer['path'], 32)

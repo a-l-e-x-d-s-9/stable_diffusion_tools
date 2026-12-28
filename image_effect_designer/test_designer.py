@@ -310,7 +310,8 @@ class Tests(unittest.TestCase):
             with patch.object(QFileDialog, 'getSaveFileName', return_value=(path, '')):
                 w.save()
             w.delete()
-            with patch.object(QFileDialog, 'getOpenFileName', return_value=(path, '')):
+            with patch.object(QFileDialog, 'getOpenFileName', return_value=(path, '')), patch.object(
+                    QMessageBox, 'question', return_value=QMessageBox.StandardButton.Discard):
                 w.import_file()
             self.assertEqual(len(w.layers), 2)
             w.manual = source

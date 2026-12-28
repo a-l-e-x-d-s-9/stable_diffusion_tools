@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import photographic as photo
 import numpy as np
 from PIL import Image, ImageColor, ImageEnhance, ImageFilter, ImageOps, PngImagePlugin
 
@@ -11,7 +12,7 @@ MAX_LAYERS = 50
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff', '.avif', '.gif'}
 INPUTS = ['Composite', 'Original', 'Custom image']
 MASKS = ['All', 'Shadows', 'Midtones', 'Highlights', 'Luminance range',
-         'Saturated', 'Muted', 'Near color', 'Edges', 'Center', 'Borders']
+         'Saturated', 'Muted', 'Near color', 'Edges', 'Center', 'Borders', 'Skin tones']
 BLENDS = ['Normal', 'Darken', 'Multiply', 'Color burn', 'Lighten', 'Screen',
           'Color dodge', 'Overlay', 'Soft light', 'Hard light', 'Difference',
           'Exclusion', 'Hue', 'Saturation', 'Color', 'Luminosity']
@@ -20,18 +21,20 @@ PATTERNS = LEGACY_PATTERNS + [
     'Staggered dots', 'Squares', 'Diamonds', 'Crosses', 'Waves', 'Chevrons',
     'Bricks', 'Honeycomb', 'Triangle grid', 'Spiral', 'Halftone', 'Dashes',
 ]
-KINDS = ['Adjust', 'Fill', 'Gradient', 'Vignette', 'Blur', 'Sharpen', 'Image', 'Pattern']
+KINDS = ['Adjust', 'Fill', 'Gradient', 'Vignette', 'Blur', 'Sharpen', 'Image', 'Pattern'] + photo.KINDS
 RANGES = dict(opacity=(0, 100), brightness=(-100, 100), contrast=(-100, 100),
               saturation=(-100, 200), hue=(-180, 180), warmth=(-100, 100),
               radius=(1, 100), spacing=(2, 200), width=(1, 99), angle=(-180, 180),
-              low=(0, 100), high=(0, 100), tolerance=(1, 100), feather=(0, 100))
+              low=(0, 100), high=(0, 100), tolerance=(1, 100), feather=(0, 100), **photo.RANGES)
 
 
 def layer(kind='Adjust'):
-    return dict(kind=kind, pattern='Stripes', name='', visible=True, source='Custom image' if kind == 'Image' else 'Composite',
+    colors = {'Gradient Map': ('#142141', '#ac6268'), 'Selective Color': ('#dd4540', '#3c9cbb')}
+    first, second = colors.get(kind, ('#000000' if kind == 'Vignette' else '#ff9242', '#5154cc'))
+    return dict(**photo.DEFAULTS, locked=False, kind=kind, pattern='Stripes', name='', visible=True, source='Custom image' if kind == 'Image' else 'Composite',
                 path='', mask='All', invert=False, blend='Normal',
                 opacity=40 if kind in ['Pattern', 'Fill', 'Vignette', 'Gradient'] else 100,
-                color='#000000' if kind == 'Vignette' else '#ff9242', second='#5154cc',
+                color=first, second=second,
                 sample='#ff9242', brightness=0, contrast=0, saturation=0, hue=0, warmth=0,
                 radius=8, spacing=40, width=30, angle=45, low=25, high=75, tolerance=25, feather=15)
 
@@ -59,10 +62,10 @@ def validate(data):
                 raise ValueError(f'Invalid {key}')
             if key in RANGES and not RANGES[key][0] <= value <= RANGES[key][1]:
                 raise ValueError(f'Out of range: {key}')
-            if key in ('color', 'second', 'sample') and not re.fullmatch('#[0-9a-fA-F]{6}', value):
+            if key in ('color', 'second', 'third', 'sample') and not re.fullmatch('#[0-9a-fA-F]{6}', value):
                 raise ValueError('Expected #rrggbb')
             item[key] = value
-        for key, choices in dict(kind=KINDS, pattern=PATTERNS, source=INPUTS, blend=BLENDS, mask=MASKS).items():
+        for key, choices in dict(kind=KINDS, pattern=PATTERNS, source=INPUTS, blend=BLENDS, mask=MASKS, lut=photo.LUTS, texture=photo.TEXTURES).items():
             if item[key] not in choices:
                 raise ValueError(f'Unknown {key}')
         result.append(item)
@@ -155,6 +158,12 @@ def mask_for(a, p, radial):
         m = ramp(np.ptp(a, axis=-1)-p['tolerance']/100)
         if mode == 'Muted':
             m = 1-m
+    elif mode == 'Skin tones':
+        # Soft chroma selection in YCbCr. This is a color heuristic, not face detection.
+        y = luminance(a)
+        cb, cr = (a[..., 2]-y)*.564, (a[..., 0]-y)*.713
+        distance = ((cb+.075)/.10)**2 + ((cr-.105)/.10)**2
+        m = ramp((1-distance)*.25)*ramp(y-.055)
     elif mode == 'Near color':
         m = ramp(p['tolerance']/100 - np.sqrt(np.mean((a-rgb(p['sample']))**2, axis=-1)))
     else:
@@ -175,6 +184,9 @@ def mask_for(a, p, radial):
 
 def paint(a, p, radial, x, y, unit):
     kind = p['kind']
+    if kind in photo.KINDS:
+        palette = [rgb(p[key]) for key in ('color', 'second', 'third')]
+        return clip(photo.transform(a, p, x, y, unit, palette, luminance(a))), 1.
     if kind == 'Image':
         return a, 1.
     if kind in ['Blur', 'Sharpen', 'Adjust']:

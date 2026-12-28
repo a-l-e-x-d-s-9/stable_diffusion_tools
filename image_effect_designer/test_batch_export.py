@@ -60,6 +60,18 @@ class BatchTests(unittest.TestCase):
         self.assertIn('bad.jpg', result.stderr)
         self.assertEqual(output.read_bytes(), (self.target/'photo_2.png').read_bytes())
 
+    def test_generated_and_photographic_layers(self):
+        import photographic
+        import recipes
+
+        effect = recipes.generate(17, fx.new_effect(), style='Vintage')
+        effect['layers'].extend(fx.layer(kind) for kind in photographic.KINDS)
+        fx.write_json(self.effect, effect)
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = fx.render(fx.load(self.photo), effect['layers'])
+        self.assertEqual(fx.load(self.target/self.photo.name).tobytes(), expected.tobytes())
+
     def test_input_errors(self):
         self.assertEqual(self.cli(target=self.source).returncode, 2)
         self.assertEqual(self.cli('--workers', '0').returncode, 2)

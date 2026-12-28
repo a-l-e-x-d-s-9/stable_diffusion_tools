@@ -17,6 +17,98 @@ You can pass a folder or a single image as the last argument. On Linux,
 `./image_effect_designer/run_image_effect_designer.sh` uses the repository's
 `venv/bin/python` when available and falls back to `python3`.
 
+## Effect library and design shortcuts
+
+Use the **★ Favorites and effects** dropdown above the layer controls to switch
+designs. Favorites come first, followed by presets, saved and loaded files,
+then recent designs. **Browse…** opens a visual gallery. JSON files added to
+`presets/` appear the next time you open the list. Saving or loading through
+either window remembers a snapshot by file path across restarts.
+
+The star beside the dropdown or on a gallery tile saves a favorite. Editing a
+copy leaves the favorite unchanged. **Effect \*** marks unsaved changes. When
+switching designs, choose **Save** to write a JSON file, **Discard** to switch
+without saving, or **Cancel** to keep editing. Automatic Recent snapshots
+do not clear the unsaved indicator.
+
+**Variations** and **Refine** open 12 variations of the current design.
+**Combine…** selects the current design as the first parent. Add more from
+any page, open **★ Favorites**, change collections with **Library**, or load
+multiple JSON files. **Selected** lists the parents in selection order. Click
+an entry to remove it or **Clear** to start over. Click **Combine** to mix
+the checked effects. Each parent needs one available layer in the 50-layer stack.
+
+Use the mouse wheel over the grid, **Prev** and **Next**, or Page Up and
+Page Down to move between pages. In enlarged view, the wheel and Left and
+Right arrows step through individual effects across page boundaries.
+
+## Generate effects
+
+Open an image folder and press **Ctrl+G** or click **Generate…**. The gallery
+renders 12 candidates locally. Use the Preview menu to switch between the
+images selected in the main editor, or **Preview…** to try a different file.
+**Original** bypasses the gallery effects for comparison.
+
+1. Pick a style, palette, target layer count, intensity and creativity. Choose
+   whether to allow patterns, gradients and blur. **Generate 12** builds a new
+   grid. **Surprise me** selects Mixed styles with high creativity.
+2. Click a preview to select it. **Ctrl-click** any tile or use **Enlarge**
+   to view it at a larger size. Left and Right cycle through the whole
+   collection. **Use preview**, **Save JSON…** and **Refine** act on the
+   visible effect. Press Esc or Ctrl-click again to restore the grid and
+   its selections. **Back** revisits earlier grids. **Regenerate** replaces
+   one tile.
+3. Select one candidate for **Mutate** or **Refine**. Refine makes smaller
+   adjustments. Select two or more candidates for **Combine**. **Current
+   effect** starts from the editor stack. **Load JSON…** accepts multiple
+   presets to combine. The left panel lets you keep colors, opacity, blend
+   modes, pattern settings, or layer order during these operations.
+4. **Use selected** loads an editable stack into the main editor in one undo
+   step. **Save JSON…** exports a standalone recipe without replacing the
+   editor stack. Cancel leaves the editor unchanged.
+
+Generated names describe the visible colors and layers. A short numeric
+suffix distinguishes similar recipes. The first seed generates the first tile. Each following tile increments the
+seed by one. Pin or enter a seed to repeat the same action with the same
+settings, locked layers and parents. Save JSON to retain a result exactly.
+
+Check **Lock** beside a layer name to preserve that layer and its position
+during generation. You can still edit it manually. Variations and combinations
+use the first selected effect as the source of locks. Locked positions and
+protection layers can require more layers than the requested count, up to 50.
+**Preserve skin tones** restores original color in a soft range of warm hues.
+**Preserve fine detail** restores edge luminance. These controls use color and
+edge masks across the whole photo and do not detect faces.
+
+### Extract a look from one reference
+
+Under **Reference image**, click **Choose…**. The gallery shows the reference
+and three tonal swatches alongside the estimated effect on your preview.
+Change intensity or protection settings and click **Extract style** again, or
+select **Refine** to explore nearby looks. Only measurements are used to build
+the layers. The reference file is no longer needed after saving the effect.
+
+The estimate uses tone percentiles, color casts, saturation, directional
+gradients, corner brightness, fine detail and strong repeating frequencies.
+Subject colors and lighting influence the result. Repeating textures may be
+approximated with stripes. This cannot recover the original editing recipe.
+
+### Color and photographic layers
+
+| Layer | Controls |
+| --- | --- |
+| RGB Curves | Select Master, Red, Green or Blue. Drag any of five tonal points vertically. Right-click a point to reset it. |
+| Gradient Map | Choose colors for shadows, midtones and highlights and move the midpoint. |
+| Color Balance | Adjust red, green and blue independently in three tonal ranges. |
+| LUT | Use three built-in looks or a 3D `.cube` file with size 2–65 and a 0–1 input domain. Keep external LUT files in place for export. |
+| Selective Color | Sample a color to replace, set its replacement and adjust the range and feather. |
+| Film Grain | Set strength, size and a repeatable noise seed. |
+| Bloom and Edge Glow | Adjust threshold, radius and amount. Edge Glow also has a tint. |
+| Chromatic Aberration | Shift the red and blue channels along a chosen angle. |
+| Posterize | Reduce the number of levels per channel. |
+| Light Leaks | Set the color, angle and spread of light entering at the edge. |
+| Texture Overlay | Choose paper, dust, scratches or canvas. Use an Image layer for your own texture. |
+
 ## Headless export
 
 Run from the repository root with a saved JSON effect. This mode needs only
@@ -85,9 +177,9 @@ three previews.
 4. Stack up to 50 layers. Layers render bottom to top. Drag a layer or use the arrows. Uncheck it to
    hide it. With the list focused, Ctrl+C, Ctrl+V and Delete edit layers.
    Ctrl+Z and Ctrl+Y undo and redo up to 30 edits.
-5. Type a name or click **Generate name** for a new timestamp without changing
+5. Type a name or click **Generate name** for a descriptive name based on the active layers without changing
    the layers. Use Ctrl+S to save JSON or Ctrl+I to import. Both dialogs remember
-   the last successful effect folder across restarts, separately from image output. Recent
+   the last successful effect folder across restarts, separately from image output. The Recent section
    keeps the latest version of up to 20 names in the app configuration
    directory. Give variants different names to retain them separately.
 
