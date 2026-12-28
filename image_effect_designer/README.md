@@ -17,6 +17,33 @@ You can pass a folder or a single image as the last argument. On Linux,
 `./image_effect_designer/run_image_effect_designer.sh` uses the repository's
 `venv/bin/python` when available and falls back to `python3`.
 
+## Headless export
+
+Run from the repository root with a saved JSON effect. This mode needs only
+NumPy and Pillow. It runs without PyQt6, a display server, or GUI preferences.
+
+```bash
+python image_effect_designer/image_effect_designer.py --headless \
+  --source "/path/to/images" \
+  --target "/path/to/results" \
+  --effect "image_effect_designer/presets/08 Comic Press.json"
+```
+
+The Linux launcher accepts the same arguments. The target must differ from
+the source. It is created if needed. Only supported, non-hidden files directly
+inside the source folder are processed. Output uses the same full-resolution
+PNG export and numbered filename protection as **Export all**.
+
+Both modes use up to six worker threads by default, limited by available CPUs
+and file count. The CLI accepts an optional `--workers 2` to reduce memory
+use for large photos or `--workers 1` to process one file at a time. Press
+Ctrl+C to stop taking new files and finish active writes.
+
+Progress and errors go to standard error. The final count and elapsed time go
+to standard output. Exit codes are 0 for success, 1 for individual file failures,
+2 for invalid arguments or startup errors (including an empty folder), and 130
+for an interrupted batch. A damaged image does not stop the rest of the batch.
+
 ## Preset gallery
 
 Open an image folder, press **Ctrl+I**, and choose a JSON file from

@@ -9,6 +9,7 @@ or build your own with up to 50 layers, 16 blend modes, and 17 patterns.
 | ![Portrait with Apricot Light](readme_files/image_effect_designer/01.jpg) | ![Portrait with Red Thread](readme_files/image_effect_designer/05.jpg) | ![Portrait with Comic Press](readme_files/image_effect_designer/08.jpg) | ![Portrait with After Hours](readme_files/image_effect_designer/09.jpg) | ![Portrait with Gilded Eclipse](readme_files/image_effect_designer/10.jpg) |
 
 [Install and run](image_effect_designer/README.md#quick-start) ·
+[Headless batch export](image_effect_designer/README.md#headless-export) ·
 [See the editor and all 10 presets](image_effect_designer/README.md#preset-gallery) ·
 [Browse the Python code](image_effect_designer/image_effect_designer.py)
 

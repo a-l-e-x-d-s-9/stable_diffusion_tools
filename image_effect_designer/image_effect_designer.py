@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PyQt6 folder browser and layer editor."""
+"""Design image effects in the GUI or export a folder with a saved JSON effect."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -7,6 +7,35 @@ import json
 from pathlib import Path
 import re
 import sys
+
+import batch_export
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('path', type=Path, nargs='?', help='GUI image folder or starting image')
+    parser.add_argument('--headless', action='store_true', help='Export without Qt or a display')
+    parser.add_argument('--source', type=Path, help='Folder containing the input images')
+    parser.add_argument('--target', type=Path, help='Separate output folder for PNGs')
+    parser.add_argument('--effect', type=Path, help='Saved effect JSON file')
+    parser.add_argument('--workers', type=int, help='Export threads (default: up to 6)')
+    args = parser.parse_args()
+    if args.headless:
+        if args.path or not (args.source and args.target and args.effect):
+            parser.error('Use --headless --source INPUT --target OUTPUT --effect PRESET.json')
+        if args.workers is not None and args.workers < 1:
+            parser.error('--workers must be a positive integer')
+    elif any(value is not None for value in (args.source, args.target, args.effect, args.workers)):
+        parser.error('Folder export options require --headless')
+    return args
+
+
+# Dispatch before any Qt imports so export works on machines without PyQt6.
+if __name__ == '__main__':
+    args = parse_args()
+    if args.headless:
+        sys.exit(batch_export.run_headless(args.source, args.target, args.effect, args.workers))
+
 
 from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QStandardPaths, QSettings, QItemSelectionModel
 from PyQt6.QtGui import QImage, QPixmap, QIcon, QColor, QDesktopServices
@@ -79,7 +108,6 @@ class Designer(QMainWindow):
                 self.statusBar().showMessage(f'Cannot read recent effects: {exc}')
         self.pool = ThreadPoolExecutor(2)
         self.thumbs = ThreadPoolExecutor(2)
-        self.writer = ThreadPoolExecutor(2)
         self.jobs, self.icons = [], {}
         self.refresh = QTimer(self, singleShot=True)
         self.refresh.timeout.connect(self.start_preview)
@@ -324,9 +352,7 @@ class Designer(QMainWindow):
         path = path.resolve()
         folder = path.parent if path.is_file() else path
         try:
-            paths = sorted((p for p in folder.iterdir() if not p.name.startswith('.')
-                            and p.suffix.lower() in fx.EXTENSIONS and p.is_file()),
-                           key=lambda p: p.name.casefold())
+            paths = batch_export.images(folder)
         except OSError as exc:
             QMessageBox.warning(self, 'Open folder', str(exc))
             return
@@ -839,7 +865,7 @@ class Designer(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, 'Import effect', self.effect_folder(), 'Effects (*.json)')
         if path:
             try:
-                self.replace(fx.validate(json.loads(Path(path).read_text('utf8'))))
+                self.replace(batch_export.load_effect(Path(path)))
                 self.remember_folder(path)
             except Exception as exc:
                 QMessageBox.warning(self, 'Import failed', str(exc))
@@ -849,54 +875,36 @@ class Designer(QMainWindow):
             self.statusBar().showMessage('Open a folder with images first.')
             return
         try:
-            folder = Path(self.target.text()).resolve()
-            folder.mkdir(parents=True, exist_ok=True)
-            if folder.samefile(self.source):
-                raise ValueError('Choose an output folder different from the source.')
-            for p in self.layers:
-                if p['visible'] and p['opacity'] and p['source'] == 'Custom image':
-                    fx.load(p['path'], 32)
+            self.batch = batch_export.Batch(self.paths, Path(self.target.text()), self.layers)
         except Exception as exc:
             QMessageBox.warning(self, 'Cannot start batch', str(exc))
             return
         self.remember()
-        self.batch = dict(folder=folder, paths=iter(self.paths), layers=deepcopy(self.layers),
-                          jobs={}, errors=[], saved=0, cancelled=False)
         self.apply.setEnabled(False)
-        self.progress.setRange(0, len(self.paths))
+        self.progress.setRange(0, self.batch.total)
         self.progress.setValue(0)
         self.running.show()
+        self.statusBar().showMessage(f'Exporting with {self.batch.workers} worker(s)…')
         self.advance()
 
     def cancel(self):
-        self.batch['cancelled'] = True
+        self.batch.stop.set()
         self.statusBar().showMessage('Finishing active files…')
 
     def advance(self):
-        b = self.batch
-        jobs = b['jobs']
-        for job in list(jobs):
-            if job.done():
-                path = jobs.pop(job)
-                try:
-                    job.result()
-                    b['saved'] += 1
-                except Exception as exc:
-                    b['errors'].append(f'{path.name}: {exc}')
-                self.progress.setValue(self.progress.value()+1)
-        while not b['cancelled'] and len(jobs) < 2:
-            path = next(b['paths'], None)
-            if path is None:
-                break
-            jobs[self.writer.submit(fx.export, path, b['folder'], b['layers'])] = path
-        if not jobs:
-            self.batch = None
-            self.running.hide()
-            self.apply.setEnabled(bool(self.paths))
-            msg = ('Cancelled. ' if b['cancelled'] else '') + f"Saved {b['saved']} images to {b['folder']}"
-            self.statusBar().showMessage(msg)
-            if b['errors']:
-                QMessageBox.warning(self, f"{len(b['errors'])} files failed", msg+'\n'+'\n'.join(b['errors'][:12]))
+        batch = self.batch
+        self.progress.setValue(batch.completed)
+        if not batch.finished():
+            return
+        self.batch = None
+        self.running.hide()
+        self.apply.setEnabled(bool(self.paths))
+        prefix = 'Cancelled. ' if batch.stop.is_set() else ''
+        msg = f'{prefix}Saved {batch.saved} images to {batch.folder}'
+        self.statusBar().showMessage(msg)
+        if batch.errors:
+            QMessageBox.warning(self, f'{len(batch.errors)} files failed',
+                                msg+'\n'+'\n'.join(batch.errors[:12]))
 
     def closeEvent(self, event):
         if self.batch:
@@ -907,15 +915,12 @@ class Designer(QMainWindow):
             self.remember()
         self.poller.stop()
         self.refresh.stop()
-        for pool in (self.pool, self.thumbs, self.writer):
+        for pool in (self.pool, self.thumbs):
             pool.shutdown(wait=False, cancel_futures=True)
         event.accept()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('path', type=Path, nargs='?', help='Image folder or starting image')
-    args = parser.parse_args()
+def main(args):
     app = QApplication(sys.argv)
     app.setApplicationName('ImageEffectDesigner')
     app.setStyle('Fusion')
@@ -927,4 +932,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(args)
