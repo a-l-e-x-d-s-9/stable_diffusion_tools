@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Insta Scan with Full Caption — FAST (hires DOM, minimal changes)
 // @namespace    http://tampermonkey.net/
-// @version      0.48
+// @version      0.49
 // @description  Fast image downloads with captions
 // @author       You
 // @match        https://www.instagram.com/*
@@ -218,13 +218,14 @@
     return true;
   }
 
-  function getCarouselNextButton(container){
-    return (
-      container.querySelector('button[aria-label="Next"]:not([disabled])') ||
-      container.querySelector('button[aria-label="Next"][aria-disabled="false"]') ||
-      container.querySelector('[role="button"][aria-label="Next"]') ||
-      (()=>{ const svg=container.querySelector('svg[aria-label="Next"]'); return svg? svg.closest("button,[role='button'],a") : null; })()
-    );
+  function getNextButton(container, label){
+    for (const el of container.querySelectorAll(`[aria-label="${label}"]`)){
+      const button = el.closest('button, [role="button"], a');
+      if (button && !button.matches(':disabled, [aria-disabled="true"]') && isVisible(button)){
+        return button;
+      }
+    }
+    return null;
   }
 
   function getActiveMediaKey(container){
@@ -446,7 +447,7 @@
 
   async function goToNextImageOrPost(){
     const container = getCurrentContainer();
-    const nextBtn = getCarouselNextButton(container);
+    const nextBtn = getNextButton(container, 'Next');
 
     if (nextBtn){
       const curKey = getActiveMediaKey(container);
@@ -464,8 +465,8 @@
 
     // no carousel next → next post
     const oldY = scrollY;
-    const nextSvg = document.querySelector('svg[aria-label="Next"]');
-    if (nextSvg && nextSvg.parentNode) nextSvg.parentNode.click();
+    const nextPost = getNextButton(document, 'Next post') || getNextButton(document, 'Next');
+    if (nextPost) nextPost.click();
     else window.scrollBy({ top: innerHeight * 0.85, behavior: 'smooth' });
 
     const deadline = Date.now() + 260;
